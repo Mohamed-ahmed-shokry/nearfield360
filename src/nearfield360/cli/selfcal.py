@@ -512,6 +512,40 @@ def selfcal_audit(
     icp_error_deg = math.degrees(
         float(abs(icp_result.estimate.delta.as_vector() - truth.as_vector()).max())
     )
+    mask = render_synthetic_semantic_mask(
+        demo_cam,
+        demo_parking_aisle_polylines(),
+        truth,
+        line_thickness_px=3,
+        clutter_blobs=6,
+        seed=0,
+    )
+    extracted = extract_landmark_pixels(
+        mask, class_ids=cfg.landmark_class_ids, max_pixels=cfg.max_extracted_pixels
+    )
+    mask_icp = ImageLandmarkCalibrator(cfg).calibrate(
+        demo_cam, extracted.pixels, demo_parking_aisle_map()
+    )
+    mask_error_deg = math.degrees(
+        float(abs(mask_icp.estimate.delta.as_vector() - truth.as_vector()).max())
+    )
+    comp_manager = ExtrinsicCompensationManager(SurroundRig([demo_cam]), cfg)
+    comp_monitor = DriftMonitor(cfg)
+    comp_est = ExtrinsicSelfCalibrator(cfg).estimate(
+        DEFAULT_CAMERA_ORIGIN,
+        synthesize_observations(
+            CameraId.FRONT, RotationDelta.from_degrees(pitch=1.2), num_points=40, seed=0
+        ),
+    )
+    for _ in range(cfg.min_updates_to_apply):
+        comp_report = comp_monitor.update(comp_est)
+    comp_applied = comp_manager.evaluate_and_apply(comp_report)
+    comp_rolled = comp_manager.rollback(CameraId.FRONT, reason="audit verification")
+    comp_ok = (
+        comp_applied.decision.value == "APPLIED"
+        and comp_rolled.decision.value == "ROLLED_BACK"
+        and comp_manager.applied_delta(CameraId.FRONT) == RotationDelta()
+    )
     checks = [
         (
             "Drift thresholds strictly ordered",
@@ -528,6 +562,11 @@ def selfcal_audit(
             icp_result.converged and icp_result.estimate.observable,
         ),
         ("Image-landmark ICP recovers rotation within 0.05 degrees", icp_error_deg < 0.05),
+        (
+            "Semantic-mask extraction -> ICP recovers rotation within 0.05 degrees",
+            mask_icp.converged and mask_icp.estimate.observable and mask_error_deg < 0.05,
+        ),
+        ("Atomic extrinsic compensation applies and rolls back to factory rig", comp_ok),
     ]
     compliant = all(passed for _, passed in checks)
     payload = {
