@@ -433,3 +433,9 @@ selfcal:
   association_gate_start_m: 0.6
   association_gate_end_m: 0.1
   max_association_rounds: 8
+  landmark_class_ids:
+    - 2
+    - 3
+  max_extracted_pixels: 400
+  max_compensation_deg: 2.5
+  min_updates_to_apply: 3
