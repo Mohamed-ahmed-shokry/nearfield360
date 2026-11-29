@@ -4,10 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 
 import cv2
 import numpy as np
 import numpy.typing as npt
+
+from nearfield360.geometry.camera import CalibratedCamera
+from nearfield360.selfcal.models import RotationDelta
 
 
 @dataclass(frozen=True)
@@ -95,3 +99,61 @@ def extract_landmark_pixels(
         extracted_count=len(coords),
         class_counts=class_counts,
     )
+
+
+def render_synthetic_semantic_mask(
+    camera: CalibratedCamera,
+    polylines: Sequence[Sequence[tuple[float, float]]],
+    true_delta: RotationDelta,
+    *,
+    class_id: int = 2,
+    line_thickness_px: int = 3,
+    clutter_blobs: int = 0,
+    ground_z: float = 0.0,
+    seed: int = 0,
+) -> npt.NDArray[np.uint8]:
+    """Render a WoodScape-format ``uint8`` semantic mask of drifted HD-map markings.
+
+    Paints the lower ground region as class ``1`` (road) and projects every
+    polyline segment through ``camera`` rotated by ``true_delta`` into class
+    ``class_id`` (default ``2=lanemarks``). Optional random clutter blobs simulate
+    false semantic detections on the road surface.
+    """
+    if line_thickness_px < 1:
+        raise ValueError("line_thickness_px must be positive")
+    if clutter_blobs < 0:
+        raise ValueError("clutter_blobs must be non-negative")
+
+    width = camera.model.intrinsics.width
+    height = camera.model.intrinsics.height
+    mask = np.zeros((height, width), dtype=np.uint8)
+    mask[height // 2 :, :] = 1  # WoodScape road class in ground half
+
+    origin = camera.camera_to_vehicle.translation
+    rot_t = true_delta.matrix()
+    for polyline in polylines:
+        for start, end in pairwise(polyline):
+            t = np.linspace(0.0, 1.0, num=64, dtype=np.float64)
+            pts_3d = np.column_stack(
+                [
+                    start[0] + t * (end[0] - start[0]),
+                    start[1] + t * (end[1] - start[1]),
+                    np.full_like(t, ground_z),
+                ]
+            )
+            nominal_rays = (pts_3d - origin) @ rot_t
+            proj = camera.project_vehicle(origin + nominal_rays, check_image_bounds=True)
+            valid_px = proj.pixels[proj.valid]
+            if len(valid_px) >= 2:
+                poly_int = np.round(valid_px).astype(np.int32).reshape(-1, 1, 2)
+                cv2.polylines(mask, [poly_int], False, int(class_id), line_thickness_px)
+
+    if clutter_blobs > 0:
+        rng = np.random.default_rng(seed)
+        for _ in range(clutter_blobs):
+            cx = int(rng.integers(20, max(21, width - 20)))
+            cy = int(rng.integers(height // 2 + 20, max(height // 2 + 21, height - 20)))
+            radius = int(rng.integers(3, 10))
+            cv2.circle(mask, (cx, cy), radius, int(class_id), -1)
+
+    return mask
