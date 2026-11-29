@@ -2571,3 +2571,61 @@ Phase 49 estimates camera rotation drift from *ground landmarks with known point
 20. [x] `docs(readme): document selfcal image workflow`
 21. [x] `docs(progress): record Phase 50 implementation, Decision Log, and quality gates`
 22. [x] `docs(roadmap): mark Phase 50 micro-tasks and acceptance criteria completed`
+
+## Phase 51: Semantic Mask Landmark Extraction & Atomic Online Extrinsic Compensation with Rollback Protection (Roadmap Item 42)
+
+### 1. Objective & Scope
+
+Phase 50 ran point-to-line ICP on pre-supplied `(u, v)` pixel coordinates, while `DriftMonitor` only classified drift without correcting live rig extrinsics. Phase 51 closes both ends of the online self-calibration loop:
+
+- **Configuration (`nearfield360.config.SelfCalConfig`, `configs/default.yaml`)**: semantic landmark class IDs (WoodScape `2=lanemarks`, `3=curb`), deterministic extraction pixel cap (`max_extracted_pixels`), safety compensation cap (`max_compensation_deg`), and minimum accepted monitor updates before write-back (`min_updates_to_apply`).
+- **Semantic Mask Extractor (`nearfield360.selfcal.mask_extractor`)**: extracts deterministic `(u, v)` contour/boundary pixels for configured WoodScape semantic classes from 2D `uint8` label masks, plus a synthetic semantic mask renderer projecting drifted HD-map polylines into a label mask for reproducible testing and CLI execution.
+- **Atomic Extrinsic Compensation (`nearfield360.selfcal.compensation`)**:
+  - `apply_rotation_delta(camera, delta)`: left-composes vehicle-frame residual rotation onto `CalibratedCamera.camera_to_vehicle` while preserving camera translation and intrinsics.
+  - `ExtrinsicCompensationManager`: wraps a factory `SurroundRig` with an immutable factory snapshot, gates updates by `DriftReport` status, update count, recalibration threshold, and safety clamp (`max_compensation_deg`), atomically updates the active rig, and supports deterministic `rollback(camera_id)` to factory extrinsics with full `CompensationRecord` audit history.
+- **CLI (`nearfield360.cli.selfcal`)**: adds `selfcal mask` (semantic mask → extractor → ICP) and `selfcal compensate` (monitor → atomic rig update → post-compensation verification / rollback), and extends `selfcal audit` to 11 checks.
+
+### 2. Acceptance Criteria
+
+| ID | Criterion | Verification Method |
+|---|---|---|
+| AC-1 | `SelfCalConfig` validates new mask/compensation fields and defaults load from YAML | `uv run pytest tests/unit/test_config.py` |
+| AC-2 | `extract_landmark_pixels` extracts deterministic `(u, v)` pixels for configured classes, caps count, and validates inputs | `uv run pytest tests/unit/selfcal/test_mask_extractor.py` |
+| AC-3 | End-to-end mask → extractor → ICP recovers a 0.5° misalignment within 0.08° on a rendered semantic mask | `uv run pytest tests/unit/selfcal/test_mask_extractor.py` |
+| AC-4 | `apply_rotation_delta` exactly matches `R(delta) @ nominal_ray` and preserves camera origin | `uv run pytest tests/unit/selfcal/test_compensation.py` |
+| AC-5 | `ExtrinsicCompensationManager` gates below-threshold, insufficient-update, safety-cap-exceeding, and FAULT reports, applies valid compensations atomically, and rolls back cleanly to factory extrinsics | `uv run pytest tests/unit/selfcal/test_compensation.py` |
+| AC-6 | `nearfield360 selfcal mask` and `selfcal compensate` run end to end with JSON/artifact output; `selfcal audit` passes 11/11 checks | `uv run pytest tests/unit/test_selfcal_cli.py` |
+| AC-7 | All local CI-parity checks and remote CI workflow runs pass 100% | `uv run pre-commit run --all-files`, remote CI green |
+
+### 3. Validation Plan
+
+1. Focused tests: `uv run pytest tests/unit/selfcal tests/unit/test_selfcal_cli.py --cov=nearfield360.selfcal` with branch coverage at or above 85%.
+2. Local CI parity: `uv lock --check`, `uv run pre-commit run --all-files --show-diff-on-failure`, `uv run nearfield360 release audit`, `uv build`, `uv run twine check dist/*`.
+3. Real CLI execution: run `selfcal mask`, `selfcal compensate`, `selfcal compensate --rollback`, and `selfcal audit`.
+4. Remote CI: all 6 GitHub Actions jobs green on the phase branch Draft PR.
+
+### 4. Exclusions
+
+- Persistent non-volatile EEPROM / calibration JSON file overwrite on disk (compensation operates on in-memory `SurroundRig` instances with explicit rollback).
+- Multi-camera cross-view bundle adjustment (each camera is compensated independently against the shared HD map).
+
+### 5. Micro-Task Breakdown
+
+1. [x] `docs(roadmap): define Phase 51 semantic mask extraction and extrinsic compensation scope`
+2. [x] `feat(config): add semantic mask and compensation safety fields to SelfCalConfig`
+3. [x] `feat(config): add mask extraction and compensation defaults to default.yaml`
+4. [x] `test(config): verify SelfCalConfig mask and compensation bounds`
+5. [x] `feat(selfcal): implement semantic mask landmark pixel extractor`
+6. [x] `feat(selfcal): add synthetic drifted semantic mask renderer for testing and demos`
+7. [x] `test(selfcal): verify mask landmark extraction and mask-to-ICP recovery`
+8. [x] `feat(selfcal): implement apply_rotation_delta for CalibratedCamera extrinsics`
+9. [x] `feat(selfcal): implement ExtrinsicCompensationManager with safety gating and rollback`
+10. [x] `test(selfcal): verify extrinsic compensation gating, application, and rollback`
+11. [x] `feat(selfcal): export mask extraction and compensation API from package init`
+12. [x] `feat(cli): add nearfield360 selfcal mask subcommand`
+13. [x] `feat(cli): add nearfield360 selfcal compensate subcommand`
+14. [x] `feat(cli): extend selfcal audit with mask-ICP and compensation checks`
+15. [x] `test(cli): verify selfcal mask, compensate, and extended audit`
+16. [x] `docs(readme): document selfcal mask and compensate workflows`
+17. [x] `docs(progress): record Phase 51 implementation, Decision Log, and quality gates`
+18. [x] `docs(roadmap): mark Phase 51 micro-tasks and acceptance criteria completed`

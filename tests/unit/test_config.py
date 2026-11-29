@@ -1742,3 +1742,24 @@ def test_selfcal_association_rejects_out_of_range_values(field: str, value: floa
 
     with pytest.raises(ValidationError):
         SelfCalConfig(**{field: value})
+
+
+def test_selfcal_mask_and_compensation_defaults_and_bounds() -> None:
+    from nearfield360.config import SelfCalConfig
+
+    cfg = load_config().selfcal
+    assert cfg.landmark_class_ids == (2, 3)
+    assert cfg.max_extracted_pixels == 400
+    assert cfg.max_compensation_deg == 2.5
+    assert cfg.min_updates_to_apply == 3
+
+    with pytest.raises(ValidationError, match="max_compensation_deg"):
+        SelfCalConfig(recalibrate_deg=0.8, max_compensation_deg=0.5, fault_deg=3.0)
+    with pytest.raises(ValidationError, match="max_compensation_deg"):
+        SelfCalConfig(recalibrate_deg=0.8, max_compensation_deg=4.0, fault_deg=3.0)
+    with pytest.raises(ValidationError):
+        SelfCalConfig(landmark_class_ids=())
+    with pytest.raises(ValidationError):
+        SelfCalConfig(max_extracted_pixels=8)
+    with pytest.raises(ValidationError):
+        SelfCalConfig(min_updates_to_apply=0)

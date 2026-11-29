@@ -114,7 +114,7 @@ def test_cli_selfcal_audit_is_compliant(as_json: bool, tmp_path: Path) -> None:
     assert res.exit_code == 0
     saved = json.loads((tmp_path / "audit.json").read_text(encoding="utf-8"))
     assert saved["compliant"] is True
-    assert saved["passed_checks"] == saved["total_checks"] == 9
+    assert saved["passed_checks"] == saved["total_checks"] == 11
     assert ("COMPLIANT" in res.stdout) or as_json
 
 
@@ -168,3 +168,62 @@ def test_cli_selfcal_image_table_and_validation() -> None:
 
     assert runner.invoke(app, ["selfcal", "image", "--clutter", "1.5"]).exit_code != 0
     assert runner.invoke(app, ["selfcal", "image", "--noise-px", "-1.0"]).exit_code != 0
+
+
+def test_cli_selfcal_mask_json_text_and_artifact(tmp_path: Path) -> None:
+    out_file = tmp_path / "mask_icp.json"
+    res = runner.invoke(
+        app,
+        [
+            "selfcal",
+            "mask",
+            "--thickness",
+            "3",
+            "--clutter-blobs",
+            "6",
+            "--json",
+            "-o",
+            str(out_file),
+        ],
+    )
+
+    assert res.exit_code == 0
+    data = json.loads(res.stdout)
+    assert data["status"] == "WARNING"
+    assert data["extraction"]["extracted_count"] == 400
+    assert data["result"]["converged"] is True
+    assert json.loads(out_file.read_text(encoding="utf-8")) == data
+
+    text = runner.invoke(app, ["selfcal", "mask", "--thickness", "1", "--clutter-blobs", "0"])
+    assert text.exit_code == 0
+    assert "semantic-mask ICP status" in text.stdout
+
+
+def test_cli_selfcal_compensate_applies_reduces_rms_and_rolls_back(tmp_path: Path) -> None:
+    out_file = tmp_path / "comp.json"
+    res = runner.invoke(
+        app,
+        [
+            "selfcal",
+            "compensate",
+            "--pitch",
+            "1.4",
+            "--frames",
+            "5",
+            "--rollback",
+            "--json",
+            "-o",
+            str(out_file),
+        ],
+    )
+
+    assert res.exit_code == 0
+    data = json.loads(res.stdout)
+    assert data["compensation"]["decision"] == "APPLIED"
+    assert data["rms_after_m"] < data["rms_before_m"] * 0.1
+    assert data["rollback"]["decision"] == "ROLLED_BACK"
+    assert json.loads(out_file.read_text(encoding="utf-8")) == data
+
+    text = runner.invoke(app, ["selfcal", "compensate", "--pitch", "1.4", "--frames", "4"])
+    assert text.exit_code == 0
+    assert "compensation decision: APPLIED" in text.stdout

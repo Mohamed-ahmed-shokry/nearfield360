@@ -4001,3 +4001,57 @@ Phase 49 estimated residual camera rotation from pre-associated ground landmarks
 | Release audit | `uv run nearfield360 release audit` | passed (41 groups) |
 | Lockfile & Pre-commit | `uv lock --check`, `uv run pre-commit run --all-files` | passed |
 | Package build | `uv build; uv run twine check dist/*` | sdist and wheel passed |
+
+## Phase 51: Semantic Mask Landmark Extraction & Atomic Online Extrinsic Compensation with Rollback Protection
+
+**Status:** Completed
+**Repository Branch:** `phase/semantic-mask-selfcal-compensation`
+**Test Suite:** 97 selfcal/CLI tests passed (0 failures); 160 config tests passed
+**Type Checking:** `mypy --strict` clean (301 source files)
+**Linting & Style:** `ruff check` and `ruff format --check` clean; `pre-commit run --all-files` clean
+**Test Coverage:** 98.14% branch coverage across `nearfield360.selfcal` (`compensation.py` 100%, `mask_extractor.py` 98%)
+**CLI Command Groups:** 41 registered groups (`selfcal mask` and `selfcal compensate` added; `selfcal audit` expanded to 11 checks)
+
+---
+
+### 1. Milestone Objectives & Scope
+
+Phase 51 closes both ends of the online self-calibration loop — extracting lane/curb pixels directly from WoodScape semantic label masks and safely writing back converged drift compensations onto live `SurroundRig` / `CalibratedCamera` extrinsics with instant factory rollback:
+
+1. **Configuration (`nearfield360.config.SelfCalConfig`, `configs/default.yaml`)**:
+   - Added `landmark_class_ids` (`(2, 3)` for WoodScape `lanemarks` / `curb`), `max_extracted_pixels` (`400`), `max_compensation_deg` (`2.5`), and `min_updates_to_apply` (`3`) with strict ordering (`recalibrate_deg <= max_compensation_deg <= fault_deg`).
+2. **Semantic Mask Landmark Extractor (`nearfield360.selfcal.mask_extractor`)**:
+   - `extract_landmark_pixels`: filters 2D integer semantic masks to configured classes below the horizon ROI, extracts distance-transform medial-axis (centerline) ridges, and deterministically caps output count.
+   - `render_synthetic_semantic_mask`: projects drifted HD-map polylines into a WoodScape-format `uint8` label mask with optional road clutter blobs.
+3. **Atomic Extrinsic Compensation (`nearfield360.selfcal.compensation`)**:
+   - `apply_rotation_delta`: left-composes vehicle-frame rotation `R(delta)` onto `CalibratedCamera.camera_to_vehicle.rotation` while preserving translation and intrinsics.
+   - `ExtrinsicCompensationManager`: wraps an immutable factory `SurroundRig` snapshot, gates `DriftReport`s by status (`FAULT`/`UNOBSERVABLE`), accepted update count, recalibrate threshold, and `max_compensation_deg`, atomically updates the active rig, and provides deterministic `rollback(camera_id)` with immutable `CompensationRecord` audit logs.
+4. **CLI (`nearfield360.cli.selfcal`)**:
+   - Added `nearfield360 selfcal mask` and `nearfield360 selfcal compensate` (with `--rollback`).
+   - Extended `nearfield360 selfcal audit` to 11 checks verifying semantic-mask ICP (`< 0.05 deg`) and atomic compensation + rollback.
+
+---
+
+### 2. Key Findings & Autonomous Decision Log
+
+1. **Decision**: Distance-transform medial-axis ridge extraction (`cv2.distanceTransform` local maxima) instead of morphological outer-edge subtraction (`binary - erode(binary)`).
+   - *Alternatives Considered*: Morphological gradient / outer boundary extraction (`edge_only`).
+   - *Rationale & Evidence*: On 3-pixel-wide painted stripes, outer-edge subtraction shifts detections by `±1.5 px` from the painted centerline and caused `0.282°` ICP error. Switching to distance-transform medial-axis ridges dropped error by **12x** to `0.023°` (`thick=1`), `0.023°` (`thick=3`), and `0.012°` (`thick=5`) with `0.0000°` final ICP step.
+2. **Decision**: Always compose compensations against the immutable factory `CalibratedCamera` rather than incrementally multiplying onto the previously compensated camera.
+   - *Rationale*: `DriftMonitor` smooths the total residual relative to factory extrinsics. Composing against the factory snapshot eliminates floating-point drift accumulation and guarantees bit-exact restoration on `rollback(camera_id)`.
+3. **Decision**: Enforce a hard safety clamp `recalibrate_deg <= max_compensation_deg <= fault_deg` (`2.5°` default) plus `min_updates_to_apply >= 3`.
+   - *Rationale*: Prevents a transient burst of bad frames or catastrophic mounting damage (`> 2.5°` / `FAULT`) from silently warping live rig geometry.
+
+---
+
+### 3. Verification & Quality Gates
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Config validation | `uv run pytest tests/unit/test_config.py` | 160 passed |
+| Semantic mask extractor & mask-to-ICP | `uv run pytest tests/unit/selfcal/test_mask_extractor.py` | 6 passed |
+| Atomic compensation & rollback | `uv run pytest tests/unit/selfcal/test_compensation.py` | 4 passed |
+| Full selfcal + CLI tests & coverage | `uv run pytest tests/unit/selfcal tests/unit/test_selfcal_cli.py --cov=nearfield360.selfcal` | 97 passed, 98.14% coverage |
+| Real CLI execution | `selfcal mask`, `selfcal compensate --rollback`, `selfcal audit` | exit 0; mask ICP `+0.490/-0.290/+0.377°` vs `+0.5/-0.3/+0.4°`; compensate RMS `78.56 cm -> 0.11 cm`; 11/11 audit checks pass |
+| Release audit | `uv run nearfield360 release audit` | passed (41 groups) |
+| Lockfile, Pre-commit & Packaging | `uv lock --check`, `pre-commit --all-files`, `uv build`, `twine check` | all passed |

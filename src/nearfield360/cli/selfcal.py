@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 from typing import Annotated, Any
 
+import numpy as np
 import typer
 from rich.console import Console
 from rich.table import Table
@@ -13,8 +14,15 @@ from rich.table import Table
 from nearfield360.cli.state import get_state
 from nearfield360.config import SelfCalConfig
 from nearfield360.data.woodscape import CameraId
+from nearfield360.geometry.ground import intersect_ground
+from nearfield360.geometry.rig import SurroundRig
+from nearfield360.selfcal.compensation import ExtrinsicCompensationManager
 from nearfield360.selfcal.estimator import ExtrinsicSelfCalibrator
 from nearfield360.selfcal.icp import ImageLandmarkCalibrator
+from nearfield360.selfcal.mask_extractor import (
+    extract_landmark_pixels,
+    render_synthetic_semantic_mask,
+)
 from nearfield360.selfcal.models import CalibrationEstimate, RotationDelta
 from nearfield360.selfcal.monitor import DriftMonitor
 from nearfield360.selfcal.scene import (
@@ -316,6 +324,166 @@ def selfcal_image(
     console.print(table)
 
 
+@selfcal_app.command("mask")
+def selfcal_mask(
+    context: typer.Context,
+    camera: CameraOption = CameraId.FRONT,
+    roll: Annotated[float, typer.Option("--roll", help="True roll error in degrees.")] = 0.5,
+    pitch: Annotated[float, typer.Option("--pitch", help="True pitch error in degrees.")] = -0.3,
+    yaw: Annotated[float, typer.Option("--yaw", help="True yaw error in degrees.")] = 0.4,
+    thickness: Annotated[
+        int, typer.Option("--thickness", min=1, max=15, help="Painted stripe thickness (px).")
+    ] = 3,
+    clutter_blobs: Annotated[
+        int, typer.Option("--clutter-blobs", min=0, max=50, help="Random road clutter blobs.")
+    ] = 6,
+    seed: SeedOption = 0,
+    as_json: JsonOption = False,
+    output: OutputOption = None,
+) -> None:
+    """Extract lane/curb centerlines from a WoodScape semantic mask and run point-to-line ICP."""
+    cfg = get_state(context).config.selfcal
+    cam = demo_fisheye_camera(camera)
+    truth = RotationDelta.from_degrees(roll=roll, pitch=pitch, yaw=yaw)
+    mask = render_synthetic_semantic_mask(
+        cam,
+        demo_parking_aisle_polylines(),
+        truth,
+        line_thickness_px=thickness,
+        clutter_blobs=clutter_blobs,
+        seed=seed,
+    )
+    extracted = extract_landmark_pixels(
+        mask, class_ids=cfg.landmark_class_ids, max_pixels=cfg.max_extracted_pixels
+    )
+    result = ImageLandmarkCalibrator(cfg).calibrate(cam, extracted.pixels, demo_parking_aisle_map())
+    status = (
+        DriftMonitor(cfg).classify(result.estimate.delta.magnitude_deg).value
+        if result.estimate.observable
+        else "UNOBSERVABLE"
+    )
+    payload = {
+        "truth_deg": {"roll": roll, "pitch": pitch, "yaw": yaw},
+        "extraction": {
+            "total_landmark_pixels": extracted.total_landmark_pixels,
+            "extracted_count": extracted.extracted_count,
+            "class_counts": {str(k): v for k, v in extracted.class_counts.items()},
+        },
+        "status": status,
+        "result": result.model_dump(mode="json"),
+    }
+    if output is not None:
+        write_json(output, payload, overwrite=True)
+    if as_json:
+        console.print_json(data=payload)
+        return
+    est = result.estimate
+    console.print(
+        f"[bold]{camera.value}[/bold] semantic-mask ICP status: {status} | "
+        f"converged: {result.converged} | extracted {extracted.extracted_count}/"
+        f"{extracted.total_landmark_pixels} landmark px"
+    )
+    console.print(
+        f"Estimated roll/pitch/yaw: {math.degrees(est.delta.roll_rad):+.3f} / "
+        f"{math.degrees(est.delta.pitch_rad):+.3f} / "
+        f"{math.degrees(est.delta.yaw_rad):+.3f} deg"
+    )
+
+
+@selfcal_app.command("compensate")
+def selfcal_compensate(
+    context: typer.Context,
+    camera: CameraOption = CameraId.FRONT,
+    pitch: Annotated[
+        float, typer.Option("--pitch", help="Simulated pitch drift in degrees.")
+    ] = 1.4,
+    frames: Annotated[int, typer.Option("--frames", min=1, max=50)] = 6,
+    rollback: Annotated[
+        bool, typer.Option("--rollback", help="Verify atomic factory rollback after applying.")
+    ] = False,
+    seed: SeedOption = 0,
+    as_json: JsonOption = False,
+    output: OutputOption = None,
+) -> None:
+    """Run DriftMonitor -> ExtrinsicCompensationManager and verify post-compensation RMS."""
+    cfg = get_state(context).config.selfcal
+    factory_cam = demo_fisheye_camera(camera)
+    rig = SurroundRig([factory_cam])
+    manager = ExtrinsicCompensationManager(rig, cfg)
+    monitor = DriftMonitor(cfg)
+    truth = RotationDelta.from_degrees(pitch=pitch)
+    polylines = demo_parking_aisle_polylines()
+    pmap = demo_parking_aisle_map()
+    calibrator = ImageLandmarkCalibrator(cfg)
+
+    for idx in range(frames):
+        pixels = synthesize_pixel_detections(
+            factory_cam,
+            polylines,
+            truth,
+            points_per_segment=30,
+            pixel_noise_px=0.5,
+            clutter_fraction=0.1,
+            seed=seed + idx,
+        )
+        icp = calibrator.calibrate(factory_cam, pixels, pmap)
+        report = monitor.update(icp.estimate)
+
+    decision_record = manager.evaluate_and_apply(report)
+
+    eval_pixels = synthesize_pixel_detections(
+        factory_cam, polylines, truth, points_per_segment=20, pixel_noise_px=0.0, seed=seed + 99
+    )
+    before_rays = factory_cam.pixel_rays_vehicle(eval_pixels)
+    after_rays = manager.active_camera(camera).pixel_rays_vehicle(eval_pixels)
+    rms_before_m = float(
+        np.sqrt(
+            np.mean(
+                pmap.nearest(
+                    intersect_ground(before_rays.origins, before_rays.directions).points[:, :2]
+                ).distances
+                ** 2
+            )
+        )
+    )
+    rms_after_m = float(
+        np.sqrt(
+            np.mean(
+                pmap.nearest(
+                    intersect_ground(after_rays.origins, after_rays.directions).points[:, :2]
+                ).distances
+                ** 2
+            )
+        )
+    )
+
+    rollback_record = (
+        manager.rollback(camera, reason="cli rollback verification") if rollback else None
+    )
+    payload: dict[str, Any] = {
+        "camera_id": camera.value,
+        "report": report.model_dump(mode="json"),
+        "compensation": decision_record.model_dump(mode="json"),
+        "rms_before_m": rms_before_m,
+        "rms_after_m": rms_after_m,
+        "rollback": rollback_record.model_dump(mode="json") if rollback_record else None,
+    }
+    if output is not None:
+        write_json(output, payload, overwrite=True)
+    if as_json:
+        console.print_json(data=payload)
+        return
+    console.print(
+        f"[bold]{camera.value}[/bold] compensation decision: {decision_record.decision.value} "
+        f"({decision_record.reason})"
+    )
+    console.print(f"Ground map RMS: {rms_before_m * 100:.2f} cm -> {rms_after_m * 100:.2f} cm")
+    if rollback_record is not None:
+        console.print(
+            f"[yellow]Rolled back to factory extrinsics: {rollback_record.reason}[/yellow]"
+        )
+
+
 @selfcal_app.command("audit")
 def selfcal_audit(
     context: typer.Context, as_json: JsonOption = False, output: OutputOption = None
@@ -344,6 +512,40 @@ def selfcal_audit(
     icp_error_deg = math.degrees(
         float(abs(icp_result.estimate.delta.as_vector() - truth.as_vector()).max())
     )
+    mask = render_synthetic_semantic_mask(
+        demo_cam,
+        demo_parking_aisle_polylines(),
+        truth,
+        line_thickness_px=3,
+        clutter_blobs=6,
+        seed=0,
+    )
+    extracted = extract_landmark_pixels(
+        mask, class_ids=cfg.landmark_class_ids, max_pixels=cfg.max_extracted_pixels
+    )
+    mask_icp = ImageLandmarkCalibrator(cfg).calibrate(
+        demo_cam, extracted.pixels, demo_parking_aisle_map()
+    )
+    mask_error_deg = math.degrees(
+        float(abs(mask_icp.estimate.delta.as_vector() - truth.as_vector()).max())
+    )
+    comp_manager = ExtrinsicCompensationManager(SurroundRig([demo_cam]), cfg)
+    comp_monitor = DriftMonitor(cfg)
+    comp_est = ExtrinsicSelfCalibrator(cfg).estimate(
+        DEFAULT_CAMERA_ORIGIN,
+        synthesize_observations(
+            CameraId.FRONT, RotationDelta.from_degrees(pitch=1.2), num_points=40, seed=0
+        ),
+    )
+    for _ in range(cfg.min_updates_to_apply):
+        comp_report = comp_monitor.update(comp_est)
+    comp_applied = comp_manager.evaluate_and_apply(comp_report)
+    comp_rolled = comp_manager.rollback(CameraId.FRONT, reason="audit verification")
+    comp_ok = (
+        comp_applied.decision.value == "APPLIED"
+        and comp_rolled.decision.value == "ROLLED_BACK"
+        and comp_manager.applied_delta(CameraId.FRONT) == RotationDelta()
+    )
     checks = [
         (
             "Drift thresholds strictly ordered",
@@ -360,6 +562,11 @@ def selfcal_audit(
             icp_result.converged and icp_result.estimate.observable,
         ),
         ("Image-landmark ICP recovers rotation within 0.05 degrees", icp_error_deg < 0.05),
+        (
+            "Semantic-mask extraction -> ICP recovers rotation within 0.05 degrees",
+            mask_icp.converged and mask_icp.estimate.observable and mask_error_deg < 0.05,
+        ),
+        ("Atomic extrinsic compensation applies and rolls back to factory rig", comp_ok),
     ]
     compliant = all(passed for _, passed in checks)
     payload = {
