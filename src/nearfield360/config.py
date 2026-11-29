@@ -818,6 +818,10 @@ class SelfCalConfig(BaseModel):
     association_gate_start_m: float = Field(default=0.6, gt=0.0, le=5.0, allow_inf_nan=False)
     association_gate_end_m: float = Field(default=0.1, gt=0.0, le=5.0, allow_inf_nan=False)
     max_association_rounds: int = Field(default=8, ge=1, le=100)
+    landmark_class_ids: tuple[int, ...] = Field(default=(2, 3), min_length=1)
+    max_extracted_pixels: int = Field(default=400, ge=16, le=20000)
+    max_compensation_deg: float = Field(default=2.5, gt=0.0, le=45.0, allow_inf_nan=False)
+    min_updates_to_apply: int = Field(default=3, ge=1, le=100)
 
     @model_validator(mode="after")
     def _gates_ordered(self) -> SelfCalConfig:
@@ -831,6 +835,8 @@ class SelfCalConfig(BaseModel):
             raise ValueError(
                 "drift thresholds must satisfy warning_deg < recalibrate_deg < fault_deg"
             )
+        if not self.recalibrate_deg <= self.max_compensation_deg <= self.fault_deg:
+            raise ValueError("max_compensation_deg must lie between recalibrate_deg and fault_deg")
         return self
 
 
