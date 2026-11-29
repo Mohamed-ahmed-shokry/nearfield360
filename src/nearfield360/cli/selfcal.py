@@ -15,6 +15,10 @@ from nearfield360.config import SelfCalConfig
 from nearfield360.data.woodscape import CameraId
 from nearfield360.selfcal.estimator import ExtrinsicSelfCalibrator
 from nearfield360.selfcal.icp import ImageLandmarkCalibrator
+from nearfield360.selfcal.mask_extractor import (
+    extract_landmark_pixels,
+    render_synthetic_semantic_mask,
+)
 from nearfield360.selfcal.models import CalibrationEstimate, RotationDelta
 from nearfield360.selfcal.monitor import DriftMonitor
 from nearfield360.selfcal.scene import (
@@ -314,6 +318,72 @@ def selfcal_image(
             f"{rd.step_deg:.4f}",
         )
     console.print(table)
+
+
+@selfcal_app.command("mask")
+def selfcal_mask(
+    context: typer.Context,
+    camera: CameraOption = CameraId.FRONT,
+    roll: Annotated[float, typer.Option("--roll", help="True roll error in degrees.")] = 0.5,
+    pitch: Annotated[float, typer.Option("--pitch", help="True pitch error in degrees.")] = -0.3,
+    yaw: Annotated[float, typer.Option("--yaw", help="True yaw error in degrees.")] = 0.4,
+    thickness: Annotated[
+        int, typer.Option("--thickness", min=1, max=15, help="Painted stripe thickness (px).")
+    ] = 3,
+    clutter_blobs: Annotated[
+        int, typer.Option("--clutter-blobs", min=0, max=50, help="Random road clutter blobs.")
+    ] = 6,
+    seed: SeedOption = 0,
+    as_json: JsonOption = False,
+    output: OutputOption = None,
+) -> None:
+    """Extract lane/curb centerlines from a WoodScape semantic mask and run point-to-line ICP."""
+    cfg = get_state(context).config.selfcal
+    cam = demo_fisheye_camera(camera)
+    truth = RotationDelta.from_degrees(roll=roll, pitch=pitch, yaw=yaw)
+    mask = render_synthetic_semantic_mask(
+        cam,
+        demo_parking_aisle_polylines(),
+        truth,
+        line_thickness_px=thickness,
+        clutter_blobs=clutter_blobs,
+        seed=seed,
+    )
+    extracted = extract_landmark_pixels(
+        mask, class_ids=cfg.landmark_class_ids, max_pixels=cfg.max_extracted_pixels
+    )
+    result = ImageLandmarkCalibrator(cfg).calibrate(cam, extracted.pixels, demo_parking_aisle_map())
+    status = (
+        DriftMonitor(cfg).classify(result.estimate.delta.magnitude_deg).value
+        if result.estimate.observable
+        else "UNOBSERVABLE"
+    )
+    payload = {
+        "truth_deg": {"roll": roll, "pitch": pitch, "yaw": yaw},
+        "extraction": {
+            "total_landmark_pixels": extracted.total_landmark_pixels,
+            "extracted_count": extracted.extracted_count,
+            "class_counts": {str(k): v for k, v in extracted.class_counts.items()},
+        },
+        "status": status,
+        "result": result.model_dump(mode="json"),
+    }
+    if output is not None:
+        write_json(output, payload, overwrite=True)
+    if as_json:
+        console.print_json(data=payload)
+        return
+    est = result.estimate
+    console.print(
+        f"[bold]{camera.value}[/bold] semantic-mask ICP status: {status} | "
+        f"converged: {result.converged} | extracted {extracted.extracted_count}/"
+        f"{extracted.total_landmark_pixels} landmark px"
+    )
+    console.print(
+        f"Estimated roll/pitch/yaw: {math.degrees(est.delta.roll_rad):+.3f} / "
+        f"{math.degrees(est.delta.pitch_rad):+.3f} / "
+        f"{math.degrees(est.delta.yaw_rad):+.3f} deg"
+    )
 
 
 @selfcal_app.command("audit")
