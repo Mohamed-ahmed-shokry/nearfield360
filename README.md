@@ -1707,7 +1707,21 @@ uv run nearfield360 selfcal image --camera FV --roll 0.5 --pitch -0.3 --yaw 0.4 
 uv run nearfield360 selfcal image --json --output outputs/selfcal_image_icp.json
 ```
 
-Audit the subsystem, including end-to-end accuracy checks on both 20% outlier ground landmarks and 1 px / 20% clutter pixel-space ICP:
+Extract WoodScape semantic lane/curb medial-axis centerlines from a 2D label mask and run point-to-line ICP:
+
+```powershell
+uv run nearfield360 selfcal mask --thickness 3 --clutter-blobs 6
+uv run nearfield360 selfcal mask --json --output outputs/selfcal_mask_icp.json
+```
+
+Apply smoothed extrinsic drift compensation atomically to a `SurroundRig` with safety gating and optional factory rollback verification:
+
+```powershell
+uv run nearfield360 selfcal compensate --camera FV --pitch 1.4 --frames 6 --rollback
+uv run nearfield360 selfcal compensate --json --output outputs/selfcal_compensate.json
+```
+
+Audit the subsystem, including end-to-end accuracy checks on 20% outlier landmarks, pixel-space ICP, semantic-mask ICP, and atomic compensation with rollback:
 
 ```powershell
 uv run nearfield360 selfcal audit
