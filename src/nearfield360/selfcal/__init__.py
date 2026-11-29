@@ -7,11 +7,22 @@ from nearfield360.selfcal.association import (
     PolylineMap,
     associate_pixel_detections,
 )
+from nearfield360.selfcal.compensation import (
+    CompensationDecision,
+    CompensationRecord,
+    ExtrinsicCompensationManager,
+    apply_rotation_delta,
+)
 from nearfield360.selfcal.estimator import ExtrinsicSelfCalibrator
 from nearfield360.selfcal.icp import (
     AssociationRound,
     ImageCalibrationResult,
     ImageLandmarkCalibrator,
+)
+from nearfield360.selfcal.mask_extractor import (
+    MaskExtractionResult,
+    extract_landmark_pixels,
+    render_synthetic_semantic_mask,
 )
 from nearfield360.selfcal.models import (
     CalibrationEstimate,
@@ -36,21 +47,28 @@ __all__ = [
     "TRUSTED_STATUSES",
     "AssociationRound",
     "CalibrationEstimate",
+    "CompensationDecision",
+    "CompensationRecord",
     "DriftMonitor",
     "DriftReport",
     "DriftStatus",
+    "ExtrinsicCompensationManager",
     "ExtrinsicSelfCalibrator",
     "GroundObservation",
     "ImageCalibrationResult",
     "ImageLandmarkCalibrator",
+    "MaskExtractionResult",
     "NearestResult",
     "PolylineMap",
     "RotationDelta",
+    "apply_rotation_delta",
     "associate_pixel_detections",
     "demo_fisheye_camera",
     "demo_parking_aisle_map",
     "demo_parking_aisle_polylines",
+    "extract_landmark_pixels",
     "render_selfcal_dashboard",
+    "render_synthetic_semantic_mask",
     "rotation_matrix",
     "synthesize_observations",
     "synthesize_pixel_detections",
