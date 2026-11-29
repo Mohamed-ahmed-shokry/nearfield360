@@ -52,7 +52,7 @@ def extract_landmark_pixels(
         raise ValueError("min_row_fraction must be in [0, 1)")
 
     height = arr.shape[0]
-    min_row = int(round(height * min_row_fraction))
+    min_row = round(height * min_row_fraction)
     roi = arr[min_row:, :]
 
     binary = np.zeros(roi.shape, dtype=np.uint8)
@@ -92,6 +92,6 @@ def extract_landmark_pixels(
     return MaskExtractionResult(
         pixels=coords,
         total_landmark_pixels=total_landmark_pixels,
-        extracted_count=int(len(coords)),
+        extracted_count=len(coords),
         class_counts=class_counts,
     )
