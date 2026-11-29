@@ -30,7 +30,7 @@ def extract_landmark_pixels(
     class_ids: Sequence[int] = (2, 3),
     max_pixels: int = 400,
     min_row_fraction: float = 0.35,
-    edge_only: bool = True,
+    centerline_only: bool = True,
 ) -> MaskExtractionResult:
     """Extract ``(u, v)`` pixel coordinates of painted road markings / curbs from a semantic mask.
 
@@ -40,8 +40,8 @@ def extract_landmark_pixels(
         class_ids: Semantic class IDs treated as ground map landmarks.
         max_pixels: Deterministic upper bound on returned pixel coordinates.
         min_row_fraction: Ignore pixels above ``min_row_fraction * H`` (sky / horizon).
-        edge_only: When True, extract morphological boundary pixels so wide painted
-            stripes do not flood the solver with redundant interior pixels.
+        centerline_only: When True, extract distance-transform medial-axis (ridge)
+            pixels so wide painted stripes yield unbiased centerline coordinates.
     """
     arr = np.asarray(mask)
     if arr.ndim != 2 or arr.dtype.kind not in "iu":
@@ -77,11 +77,12 @@ def extract_landmark_pixels(
             class_counts=class_counts,
         )
 
-    if edge_only:
+    if centerline_only:
+        dist = cv2.distanceTransform(binary, cv2.DIST_L2, 3)
         kernel = np.ones((3, 3), dtype=np.uint8)
-        eroded = cv2.erode(binary, kernel, iterations=1)
-        candidates = cv2.subtract(binary, eroded)
-        if np.count_nonzero(candidates) == 0:
+        local_max = cv2.dilate(dist, kernel)
+        candidates = np.where((binary > 0) & (dist >= local_max - 1e-6), np.uint8(255), np.uint8(0))
+        if np.count_nonzero(candidates) == 0:  # pragma: no cover - positive dist always has a max
             candidates = binary
     else:
         candidates = binary
