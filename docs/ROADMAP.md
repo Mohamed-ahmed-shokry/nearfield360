@@ -2611,21 +2611,21 @@ Phase 50 ran point-to-line ICP on pre-supplied `(u, v)` pixel coordinates, while
 
 ### 5. Micro-Task Breakdown
 
-1. [ ] `docs(roadmap): define Phase 51 semantic mask extraction and extrinsic compensation scope`
-2. [ ] `feat(config): add semantic mask and compensation safety fields to SelfCalConfig`
-3. [ ] `feat(config): add mask extraction and compensation defaults to default.yaml`
-4. [ ] `test(config): verify SelfCalConfig mask and compensation bounds`
-5. [ ] `feat(selfcal): implement semantic mask landmark pixel extractor`
-6. [ ] `feat(selfcal): add synthetic drifted semantic mask renderer for testing and demos`
-7. [ ] `test(selfcal): verify mask landmark extraction and mask-to-ICP recovery`
-8. [ ] `feat(selfcal): implement apply_rotation_delta for CalibratedCamera extrinsics`
-9. [ ] `feat(selfcal): implement ExtrinsicCompensationManager with safety gating and rollback`
-10. [ ] `test(selfcal): verify extrinsic compensation gating, application, and rollback`
-11. [ ] `feat(selfcal): export mask extraction and compensation API from package init`
-12. [ ] `feat(cli): add nearfield360 selfcal mask subcommand`
-13. [ ] `feat(cli): add nearfield360 selfcal compensate subcommand`
-14. [ ] `feat(cli): extend selfcal audit with mask-ICP and compensation checks`
-15. [ ] `test(cli): verify selfcal mask, compensate, and extended audit`
-16. [ ] `docs(readme): document selfcal mask and compensate workflows`
-17. [ ] `docs(progress): record Phase 51 implementation, Decision Log, and quality gates`
-18. [ ] `docs(roadmap): mark Phase 51 micro-tasks and acceptance criteria completed`
+1. [x] `docs(roadmap): define Phase 51 semantic mask extraction and extrinsic compensation scope`
+2. [x] `feat(config): add semantic mask and compensation safety fields to SelfCalConfig`
+3. [x] `feat(config): add mask extraction and compensation defaults to default.yaml`
+4. [x] `test(config): verify SelfCalConfig mask and compensation bounds`
+5. [x] `feat(selfcal): implement semantic mask landmark pixel extractor`
+6. [x] `feat(selfcal): add synthetic drifted semantic mask renderer for testing and demos`
+7. [x] `test(selfcal): verify mask landmark extraction and mask-to-ICP recovery`
+8. [x] `feat(selfcal): implement apply_rotation_delta for CalibratedCamera extrinsics`
+9. [x] `feat(selfcal): implement ExtrinsicCompensationManager with safety gating and rollback`
+10. [x] `test(selfcal): verify extrinsic compensation gating, application, and rollback`
+11. [x] `feat(selfcal): export mask extraction and compensation API from package init`
+12. [x] `feat(cli): add nearfield360 selfcal mask subcommand`
+13. [x] `feat(cli): add nearfield360 selfcal compensate subcommand`
+14. [x] `feat(cli): extend selfcal audit with mask-ICP and compensation checks`
+15. [x] `test(cli): verify selfcal mask, compensate, and extended audit`
+16. [x] `docs(readme): document selfcal mask and compensate workflows`
+17. [x] `docs(progress): record Phase 51 implementation, Decision Log, and quality gates`
+18. [x] `docs(roadmap): mark Phase 51 micro-tasks and acceptance criteria completed`
