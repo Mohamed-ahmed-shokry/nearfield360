@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 from typing import Annotated, Any
 
+import numpy as np
 import typer
 from rich.console import Console
 from rich.table import Table
@@ -13,6 +14,9 @@ from rich.table import Table
 from nearfield360.cli.state import get_state
 from nearfield360.config import SelfCalConfig
 from nearfield360.data.woodscape import CameraId
+from nearfield360.geometry.ground import intersect_ground
+from nearfield360.geometry.rig import SurroundRig
+from nearfield360.selfcal.compensation import ExtrinsicCompensationManager
 from nearfield360.selfcal.estimator import ExtrinsicSelfCalibrator
 from nearfield360.selfcal.icp import ImageLandmarkCalibrator
 from nearfield360.selfcal.mask_extractor import (
@@ -384,6 +388,100 @@ def selfcal_mask(
         f"{math.degrees(est.delta.pitch_rad):+.3f} / "
         f"{math.degrees(est.delta.yaw_rad):+.3f} deg"
     )
+
+
+@selfcal_app.command("compensate")
+def selfcal_compensate(
+    context: typer.Context,
+    camera: CameraOption = CameraId.FRONT,
+    pitch: Annotated[
+        float, typer.Option("--pitch", help="Simulated pitch drift in degrees.")
+    ] = 1.4,
+    frames: Annotated[int, typer.Option("--frames", min=1, max=50)] = 6,
+    rollback: Annotated[
+        bool, typer.Option("--rollback", help="Verify atomic factory rollback after applying.")
+    ] = False,
+    seed: SeedOption = 0,
+    as_json: JsonOption = False,
+    output: OutputOption = None,
+) -> None:
+    """Run DriftMonitor -> ExtrinsicCompensationManager and verify post-compensation RMS."""
+    cfg = get_state(context).config.selfcal
+    factory_cam = demo_fisheye_camera(camera)
+    rig = SurroundRig([factory_cam])
+    manager = ExtrinsicCompensationManager(rig, cfg)
+    monitor = DriftMonitor(cfg)
+    truth = RotationDelta.from_degrees(pitch=pitch)
+    polylines = demo_parking_aisle_polylines()
+    pmap = demo_parking_aisle_map()
+    calibrator = ImageLandmarkCalibrator(cfg)
+
+    for idx in range(frames):
+        pixels = synthesize_pixel_detections(
+            factory_cam,
+            polylines,
+            truth,
+            points_per_segment=30,
+            pixel_noise_px=0.5,
+            clutter_fraction=0.1,
+            seed=seed + idx,
+        )
+        icp = calibrator.calibrate(factory_cam, pixels, pmap)
+        report = monitor.update(icp.estimate)
+
+    decision_record = manager.evaluate_and_apply(report)
+
+    eval_pixels = synthesize_pixel_detections(
+        factory_cam, polylines, truth, points_per_segment=20, pixel_noise_px=0.0, seed=seed + 99
+    )
+    before_rays = factory_cam.pixel_rays_vehicle(eval_pixels)
+    after_rays = manager.active_camera(camera).pixel_rays_vehicle(eval_pixels)
+    rms_before_m = float(
+        np.sqrt(
+            np.mean(
+                pmap.nearest(
+                    intersect_ground(before_rays.origins, before_rays.directions).points[:, :2]
+                ).distances
+                ** 2
+            )
+        )
+    )
+    rms_after_m = float(
+        np.sqrt(
+            np.mean(
+                pmap.nearest(
+                    intersect_ground(after_rays.origins, after_rays.directions).points[:, :2]
+                ).distances
+                ** 2
+            )
+        )
+    )
+
+    rollback_record = (
+        manager.rollback(camera, reason="cli rollback verification") if rollback else None
+    )
+    payload: dict[str, Any] = {
+        "camera_id": camera.value,
+        "report": report.model_dump(mode="json"),
+        "compensation": decision_record.model_dump(mode="json"),
+        "rms_before_m": rms_before_m,
+        "rms_after_m": rms_after_m,
+        "rollback": rollback_record.model_dump(mode="json") if rollback_record else None,
+    }
+    if output is not None:
+        write_json(output, payload, overwrite=True)
+    if as_json:
+        console.print_json(data=payload)
+        return
+    console.print(
+        f"[bold]{camera.value}[/bold] compensation decision: {decision_record.decision.value} "
+        f"({decision_record.reason})"
+    )
+    console.print(f"Ground map RMS: {rms_before_m * 100:.2f} cm -> {rms_after_m * 100:.2f} cm")
+    if rollback_record is not None:
+        console.print(
+            f"[yellow]Rolled back to factory extrinsics: {rollback_record.reason}[/yellow]"
+        )
 
 
 @selfcal_app.command("audit")
