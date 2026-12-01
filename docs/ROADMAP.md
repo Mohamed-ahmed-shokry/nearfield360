@@ -2664,13 +2664,13 @@ Phases 49–51 built the complete self-calibration stack (estimator, drift monit
 
 ### 5. Micro-Task Breakdown
 
-1. [ ] `docs(roadmap): define Phase 52 surround pipeline self-calibration integration scope`
-2. [ ] `feat(selfcal): add DriftDiscountPolicy and pipeline telemetry report models`
-3. [ ] `feat(selfcal): implement SurroundSelfCalStage multi-camera frame orchestrator`
-4. [ ] `test(selfcal): verify DriftDiscountPolicy and SurroundSelfCalStage compensation/quarantine`
-5. [ ] `feat(selfcal): export pipeline stage classes from package init`
-6. [ ] `feat(cli): add --selfcal and --selfcal-png options to nearfield360 pipeline run`
-7. [ ] `test(cli): add pipeline run --selfcal and --no-selfcal integration tests`
-8. [ ] `docs(readme): document pipeline run --selfcal integration`
-9. [ ] `docs(progress): record Phase 52 implementation, Decision Log, and quality gates`
-10. [ ] `docs(roadmap): mark Phase 52 micro-tasks and acceptance criteria completed`
+1. [x] `docs(roadmap): define Phase 52 surround pipeline self-calibration integration scope`
+2. [x] `feat(selfcal): add DriftDiscountPolicy and pipeline telemetry report models`
+3. [x] `feat(selfcal): implement SurroundSelfCalStage multi-camera frame orchestrator`
+4. [x] `test(selfcal): verify DriftDiscountPolicy and SurroundSelfCalStage compensation/quarantine`
+5. [x] `feat(selfcal): export pipeline stage classes from package init`
+6. [x] `feat(cli): add --selfcal and --selfcal-png options to nearfield360 pipeline run`
+7. [x] `test(cli): add pipeline run --selfcal and --no-selfcal integration tests`
+8. [x] `docs(readme): document pipeline run --selfcal integration`
+9. [x] `docs(progress): record Phase 52 implementation, Decision Log, and quality gates`
+10. [x] `docs(roadmap): mark Phase 52 micro-tasks and acceptance criteria completed`
