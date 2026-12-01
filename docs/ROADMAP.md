@@ -2629,3 +2629,48 @@ Phase 50 ran point-to-line ICP on pre-supplied `(u, v)` pixel coordinates, while
 16. [x] `docs(readme): document selfcal mask and compensate workflows`
 17. [x] `docs(progress): record Phase 51 implementation, Decision Log, and quality gates`
 18. [x] `docs(roadmap): mark Phase 51 micro-tasks and acceptance criteria completed`
+
+## Phase 52: Live Surround Pipeline Self-Calibration Runner, Drift-Aware Evidence Discounting & Compensation Telemetry (Roadmap Item 43)
+
+### 1. Objective & Scope
+
+Phases 49–51 built the complete self-calibration stack (estimator, drift monitor, pixel-to-line ICP, WoodScape semantic mask extractor, and atomic rig compensation), but `nearfield360 pipeline run` does not yet invoke it during live four-camera surround execution. Phase 52 integrates the full self-calibration loop into the surround perception pipeline:
+
+- **Drift-Aware Evidence Discounting (`nearfield360.selfcal.pipeline_stage.DriftDiscountPolicy`)**: maps each camera's `DriftStatus` (and active compensation state) to a deterministic Bayesian occupancy evidence weight (`NOMINAL=1.0`, `WARNING=0.75`, `RECALIBRATE=0.25`, `FAULT=0.0` quarantined, `UNOBSERVABLE=0.5`, restored to `1.0` once compensated).
+- **Pipeline Stage Orchestrator (`nearfield360.selfcal.pipeline_stage.SurroundSelfCalStage`)**: runs `extract_landmark_pixels` → `ImageLandmarkCalibrator` → `DriftMonitor` → `ExtrinsicCompensationManager` across all cameras in a `SurroundRig` per frame, returning per-camera evidence weights, exposing the compensated `active_rig`, and producing a JSON-serializable `PipelineSelfCalReport`.
+- **Surround Pipeline Integration (`nearfield360.cli.pipeline`)**: adds `--selfcal/--no-selfcal` (and optional `--selfcal-png` HUD export) to `nearfield360 pipeline run`, running `SurroundSelfCalStage` on each four-camera frame, recording `timings.selfcal_ms`, embedding `payload["selfcal"]` telemetry, setting `samples.selfcal = True`, and printing a concise `SelfCal complete:` summary.
+
+### 2. Acceptance Criteria
+
+| ID | Criterion | Verification Method |
+|---|---|---|
+| AC-1 | `DriftDiscountPolicy` maps every `DriftStatus` to bounded `[0, 1]` evidence weights and quarantines `FAULT` cameras (`0.0`) | `uv run pytest tests/unit/selfcal/test_pipeline_stage.py` |
+| AC-2 | `SurroundSelfCalStage` processes multi-camera frames, compensates drifted cameras after `min_updates_to_apply`, restores evidence weight to `1.0`, and quarantines `FAULT` cameras | `uv run pytest tests/unit/selfcal/test_pipeline_stage.py` |
+| AC-3 | `PipelineSelfCalReport` serializes cleanly to JSON with per-camera snapshots, weights, history, and compensation records | `uv run pytest tests/unit/selfcal/test_pipeline_stage.py` |
+| AC-4 | `nearfield360 pipeline run --selfcal` executes end to end on 4-camera datasets, records `timings.selfcal_ms`, `samples.selfcal`, and `payload["selfcal"]`; `--no-selfcal` omits it | `uv run pytest tests/unit/test_pipeline_selfcal.py` |
+| AC-5 | `nearfield360 pipeline run --selfcal --selfcal-png <path>` renders a valid 1280×720 self-calibration HUD PNG | `uv run pytest tests/unit/test_pipeline_selfcal.py` |
+| AC-6 | All local CI-parity checks and remote CI workflow runs pass 100% | `uv run pre-commit run --all-files`, remote CI green |
+
+### 3. Validation Plan
+
+1. Focused tests: `uv run pytest tests/unit/selfcal tests/unit/test_selfcal_cli.py tests/unit/test_pipeline_selfcal.py --cov=nearfield360.selfcal` with branch coverage at or above 85%.
+2. Local CI parity: `uv lock --check`, `uv run pre-commit run --all-files --show-diff-on-failure`, `uv run nearfield360 release audit`, `uv build`, `uv run twine check dist/*`.
+3. Remote CI: all 6 GitHub Actions jobs green on the phase branch Draft PR.
+
+### 4. Exclusions
+
+- Loading external per-frame HD map tile files via CLI flags (uses `demo_parking_aisle_map()` by default in `pipeline run --selfcal`; callers of `SurroundSelfCalStage` may pass any `PolylineMap` or `PolylineMap.from_hdmap(...)`).
+- Modifying the core `OccupancyEvidence` Bayesian fusion formula itself (discounting weights are computed and surfaced by `SurroundSelfCalStage`).
+
+### 5. Micro-Task Breakdown
+
+1. [ ] `docs(roadmap): define Phase 52 surround pipeline self-calibration integration scope`
+2. [ ] `feat(selfcal): add DriftDiscountPolicy and pipeline telemetry report models`
+3. [ ] `feat(selfcal): implement SurroundSelfCalStage multi-camera frame orchestrator`
+4. [ ] `test(selfcal): verify DriftDiscountPolicy and SurroundSelfCalStage compensation/quarantine`
+5. [ ] `feat(selfcal): export pipeline stage classes from package init`
+6. [ ] `feat(cli): add --selfcal and --selfcal-png options to nearfield360 pipeline run`
+7. [ ] `test(cli): add pipeline run --selfcal and --no-selfcal integration tests`
+8. [ ] `docs(readme): document pipeline run --selfcal integration`
+9. [ ] `docs(progress): record Phase 52 implementation, Decision Log, and quality gates`
+10. [ ] `docs(roadmap): mark Phase 52 micro-tasks and acceptance criteria completed`
