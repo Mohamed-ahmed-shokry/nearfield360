@@ -2,11 +2,27 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from pathlib import Path
+
+import numpy as np
+import numpy.typing as npt
 from pydantic import BaseModel, ConfigDict, Field
 
+from nearfield360.config import SelfCalConfig
 from nearfield360.data.woodscape import CameraId
-from nearfield360.selfcal.compensation import CompensationDecision, CompensationRecord
-from nearfield360.selfcal.models import DriftStatus
+from nearfield360.geometry.rig import SurroundRig
+from nearfield360.selfcal.association import PolylineMap
+from nearfield360.selfcal.compensation import (
+    CompensationDecision,
+    CompensationRecord,
+    ExtrinsicCompensationManager,
+)
+from nearfield360.selfcal.icp import ImageLandmarkCalibrator
+from nearfield360.selfcal.mask_extractor import extract_landmark_pixels
+from nearfield360.selfcal.models import CalibrationEstimate, DriftStatus, RotationDelta
+from nearfield360.selfcal.monitor import DriftMonitor
+from nearfield360.selfcal.viz import render_selfcal_dashboard
 
 
 class DriftDiscountPolicy(BaseModel):
@@ -69,3 +85,122 @@ class PipelineSelfCalReport(BaseModel):
     quarantined_cameras: list[str]
     history_deg: dict[str, list[float]]
     compensation_records: list[CompensationRecord]
+
+
+class SurroundSelfCalStage:
+    """Multi-camera online self-calibration stage for live surround perception pipelines.
+
+    On each frame, extracts WoodScape landmark pixels from every camera's semantic
+    mask, runs point-to-line ICP against the HD polyline map, updates the per-camera
+    ``DriftMonitor``, evaluates atomic compensation via ``ExtrinsicCompensationManager``,
+    and computes drift-aware Bayesian occupancy evidence weights.
+    """
+
+    def __init__(
+        self,
+        polyline_map: PolylineMap,
+        config: SelfCalConfig | None = None,
+        *,
+        discount_policy: DriftDiscountPolicy | None = None,
+        ground_z: float = 0.0,
+    ) -> None:
+        self.polyline_map = polyline_map
+        self.config = config or SelfCalConfig()
+        self.discount_policy = discount_policy or DriftDiscountPolicy()
+        self.ground_z = ground_z
+        self._calibrator = ImageLandmarkCalibrator(self.config, ground_z=ground_z)
+        self._monitor = DriftMonitor(self.config)
+        self._manager: ExtrinsicCompensationManager | None = None
+        self._frames_processed = 0
+        self._latest_estimates: dict[CameraId, CalibrationEstimate] = {}
+        self._latest_snapshots: dict[CameraId, CameraSelfCalSnapshot] = {}
+
+    @property
+    def active_rig(self) -> SurroundRig | None:
+        """Return the currently active (compensated) SurroundRig, or None before frame 1."""
+        return None if self._manager is None else self._manager.active_rig
+
+    def process_frame(
+        self,
+        rig: SurroundRig,
+        masks: Mapping[CameraId, npt.NDArray[np.uint8]],
+    ) -> dict[CameraId, float]:
+        """Process one synchronized surround frame and return per-camera evidence weights."""
+        if self._manager is None:
+            self._manager = ExtrinsicCompensationManager(rig, self.config)
+
+        weights: dict[CameraId, float] = {}
+        for factory_cam in rig:
+            cid = factory_cam.name
+            mask = masks.get(cid)
+            if mask is None:
+                continue
+            extracted = extract_landmark_pixels(
+                mask,
+                class_ids=self.config.landmark_class_ids,
+                max_pixels=self.config.max_extracted_pixels,
+            )
+            icp_result = self._calibrator.calibrate(
+                factory_cam, extracted.pixels, self.polyline_map
+            )
+            report = self._monitor.update(icp_result.estimate)
+            record = self._manager.evaluate_and_apply(report)
+            compensated = self._manager.applied_delta(cid) != RotationDelta()
+            weight = self.discount_policy.weight_for(report.status, compensated=compensated)
+
+            self._latest_estimates[cid] = icp_result.estimate
+            self._latest_snapshots[cid] = CameraSelfCalSnapshot(
+                camera_id=cid,
+                status=report.status,
+                smoothed_drift_deg=report.magnitude_deg,
+                evidence_weight=weight,
+                compensated=compensated,
+                last_decision=record.decision,
+                extracted_pixels=extracted.extracted_count,
+                icp_converged=icp_result.converged,
+            )
+            weights[cid] = weight
+
+        self._frames_processed += 1
+        return weights
+
+    def evidence_weight(self, camera_id: CameraId) -> float:
+        """Return the latest evidence weight for ``camera_id`` (defaults to nominal 1.0)."""
+        snapshot = self._latest_snapshots.get(camera_id)
+        return self.discount_policy.nominal_weight if snapshot is None else snapshot.evidence_weight
+
+    def summary(self) -> PipelineSelfCalReport:
+        """Build a JSON-serializable summary of all monitored cameras and compensation events."""
+        cameras = {cid.value: snap for cid, snap in self._latest_snapshots.items()}
+        evidence_weights = {
+            cid.value: snap.evidence_weight for cid, snap in self._latest_snapshots.items()
+        }
+        compensated = sorted(
+            cid.value for cid, snap in self._latest_snapshots.items() if snap.compensated
+        )
+        quarantined = sorted(
+            cid.value
+            for cid, snap in self._latest_snapshots.items()
+            if snap.status is DriftStatus.FAULT
+        )
+        history = {cid.value: self._monitor.history_deg(cid) for cid in self._latest_snapshots}
+        records = list(self._manager.history) if self._manager is not None else []
+        return PipelineSelfCalReport(
+            frames_processed=self._frames_processed,
+            cameras=cameras,
+            evidence_weights=evidence_weights,
+            compensated_cameras=compensated,
+            quarantined_cameras=quarantined,
+            history_deg=history,
+            compensation_records=records,
+        )
+
+    def render_dashboard(self, output_path: Path | str) -> npt.NDArray[np.uint8]:
+        """Render the 1280x720 self-calibration HUD dashboard for the current stage state."""
+        return render_selfcal_dashboard(
+            list(self._latest_estimates.values()),
+            self._monitor.reports(),
+            {cid: self._monitor.history_deg(cid) for cid in self._latest_estimates},
+            self.config,
+            output_path=output_path,
+        )
