@@ -32,8 +32,10 @@ from nearfield360.control import (
 from nearfield360.data.calibration import load_calibration
 from nearfield360.data.detection import DetectionAnnotation, load_detection_annotations
 from nearfield360.data.images import load_rgb_image
+from nearfield360.data.semantic import load_semantic_mask
 from nearfield360.data.woodscape import CameraId, WoodScapeSample
 from nearfield360.geometry.camera import CalibratedCamera
+from nearfield360.geometry.rig import SurroundRig
 from nearfield360.health import CameraHealthReport
 from nearfield360.mapping.builder import build_benchmark_garage
 from nearfield360.mapping.localization import LocalizationSimulator
@@ -60,6 +62,7 @@ from nearfield360.perception.inference import (
 from nearfield360.planning.models import ParkingTrajectoryPlan
 from nearfield360.planning.planner import ParkingTrajectoryPlanner
 from nearfield360.planning.viz import render_parking_plan_bev_overlay
+from nearfield360.selfcal import SurroundSelfCalStage, demo_parking_aisle_map
 from nearfield360.slots.classifier import SlotOccupancyClassifier
 from nearfield360.slots.corridor import ApproachCorridorEvaluator
 from nearfield360.slots.detector import ParkingSlotDetector
@@ -649,6 +652,24 @@ def run_pipeline(
             ),
         ),
     ] = False,
+    selfcal: Annotated[
+        bool,
+        typer.Option(
+            "--selfcal/--no-selfcal",
+            help=(
+                "Run online extrinsic self-calibration, drift monitoring, and evidence "
+                "weighting across four-camera surround frames."
+            ),
+        ),
+    ] = False,
+    selfcal_png: Annotated[
+        Path | None,
+        typer.Option(
+            "--selfcal-png",
+            resolve_path=True,
+            help="Optional PNG path for the 1280x720 self-calibration HUD dashboard.",
+        ),
+    ] = None,
 ) -> None:
     """Run health, occupancy fusion, tracking, and risk over complete four-camera frames."""
     config = get_state(context).config
@@ -697,6 +718,14 @@ def run_pipeline(
     frames_evaluated = 0
     occupancy_ms = 0.0
     tracking_ms = 0.0
+    selfcal_ms = 0.0
+    selfcal_stage = (
+        SurroundSelfCalStage(
+            demo_parking_aisle_map(), config.selfcal, ground_z=config.geometry.ground_z
+        )
+        if selfcal
+        else None
+    )
     markings_mask: np.ndarray | None = np.zeros(grid.shape, dtype=np.uint8) if slots else None
 
     stage_start = time.perf_counter()
@@ -752,6 +781,25 @@ def run_pipeline(
             )
             tracking_ms += (time.perf_counter() - t_trk) * 1000.0
 
+        if selfcal_stage is not None:
+            t_sc = time.perf_counter()
+            sc_cameras: list[CalibratedCamera] = []
+            sc_masks: dict[CameraId, np.ndarray] = {}
+            for i, sample in enumerate(frame_samples):
+                if sample.calibration_path is None:
+                    continue
+                cal = load_calibration(sample.calibration_path)
+                sc_cameras.append(
+                    CalibratedCamera.from_calibration(cal, theta_max=config.geometry.theta_max)
+                )
+                if batch_masks is not None:
+                    sc_masks[sample.key.camera] = batch_masks[i]
+                elif sample.semantic_mask_path is not None:
+                    sc_masks[sample.key.camera] = load_semantic_mask(sample.semantic_mask_path)
+            if sc_cameras:
+                selfcal_stage.process_frame(SurroundRig(sc_cameras), sc_masks)
+            selfcal_ms += (time.perf_counter() - t_sc) * 1000.0
+
         active_obstacles = tracker.update(footprints)
         if frame_evidence is not None:
             fused = frame_evidence if fused is None else fused.add(frame_evidence)
@@ -764,6 +812,10 @@ def run_pipeline(
     timings["perception_ms"] = (time.perf_counter() - stage_start) * 1000.0
     timings["occupancy_ms"] = occupancy_ms
     timings["tracking_ms"] = tracking_ms
+    selfcal_payload: dict[str, Any] | None = None
+    if selfcal_stage is not None:
+        timings["selfcal_ms"] = selfcal_ms
+        selfcal_payload = selfcal_stage.summary().model_dump(mode="json")
 
     if fused is None:
         typer.secho(
@@ -1483,6 +1535,8 @@ def run_pipeline(
         samples_payload["coop"] = True
     if v2g:
         samples_payload["v2g"] = True
+    if selfcal:
+        samples_payload["selfcal"] = True
     if health_aware:
         samples_payload["health_aware"] = True
     if seg_model is not None:
@@ -1570,6 +1624,8 @@ def run_pipeline(
         payload["coop"] = coop_payload
     if v2g_payload is not None:
         payload["v2g"] = v2g_payload
+    if selfcal_payload is not None:
+        payload["selfcal"] = selfcal_payload
     if health_aware:
         payload["health"] = [r.model_dump(mode="json") for r in health_reports]
 
@@ -1642,6 +1698,14 @@ def run_pipeline(
             f"+${v2g_payload['net_arbitrage_profit_dollars']:.2f} profit, "
             f"{v2g_payload['transformer_utilization_percent']:.1f}% xfmr util."
         )
+    if selfcal and selfcal_payload is not None:
+        typer.echo(
+            f"SelfCal complete: {selfcal_payload['frames_processed']} frames, "
+            f"{len(selfcal_payload['compensated_cameras'])} compensated, "
+            f"{len(selfcal_payload['quarantined_cameras'])} quarantined."
+        )
+        if selfcal_png is not None and selfcal_stage is not None:
+            selfcal_stage.render_dashboard(selfcal_png)
     if summary["intrusions_detected"]:
         typer.secho(
             f"WARNING: {summary['intrusions_detected']} collision intrusions predicted! "

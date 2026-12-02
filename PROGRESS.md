@@ -4055,3 +4055,53 @@ Phase 51 closes both ends of the online self-calibration loop — extracting lan
 | Real CLI execution | `selfcal mask`, `selfcal compensate --rollback`, `selfcal audit` | exit 0; mask ICP `+0.490/-0.290/+0.377°` vs `+0.5/-0.3/+0.4°`; compensate RMS `78.56 cm -> 0.11 cm`; 11/11 audit checks pass |
 | Release audit | `uv run nearfield360 release audit` | passed (41 groups) |
 | Lockfile, Pre-commit & Packaging | `uv lock --check`, `pre-commit --all-files`, `uv build`, `twine check` | all passed |
+
+## Phase 52: Live Surround Pipeline Self-Calibration Runner, Drift-Aware Evidence Discounting & Compensation Telemetry
+
+**Status:** Completed
+**Repository Branch:** `phase/pipeline-selfcal-integration`
+**Test Suite:** 103 selfcal + pipeline selfcal tests passed (0 failures); 18 existing pipeline CLI tests passed
+**Type Checking:** `mypy --strict` clean (302 source files)
+**Linting & Style:** `ruff check` and `ruff format --check` clean; `pre-commit run --all-files` clean
+**Test Coverage:** 98.14% branch coverage across `nearfield360.selfcal` (`pipeline_stage.py` 98%)
+**CLI Command Groups:** 41 registered groups (`pipeline run --selfcal` and `--selfcal-png` added)
+
+---
+
+### 1. Milestone Objectives & Scope
+
+Phase 52 integrates the complete online self-calibration stack (Phases 49–51) directly into the live four-camera surround perception runner (`nearfield360 pipeline run`):
+
+1. **Drift-Aware Evidence Discounting (`nearfield360.selfcal.pipeline_stage.DriftDiscountPolicy`)**:
+   - Maps `DriftStatus` to bounded `[0, 1]` Bayesian occupancy evidence weights: `NOMINAL=1.0`, `WARNING=0.75`, `RECALIBRATE=0.25`, `UNOBSERVABLE=0.5`, and `FAULT=0.0` (quarantined).
+   - Restores weight to `1.0` once `ExtrinsicCompensationManager` atomically applies compensation, while keeping `FAULT` cameras quarantined at `0.0` unconditionally.
+2. **Multi-Camera Pipeline Orchestrator (`nearfield360.selfcal.pipeline_stage.SurroundSelfCalStage`)**:
+   - Runs `extract_landmark_pixels` → `ImageLandmarkCalibrator` → `DriftMonitor` → `ExtrinsicCompensationManager` across all cameras in each synchronized surround frame.
+   - Exposes `active_rig`, per-camera `evidence_weight(camera_id)`, `summary() -> PipelineSelfCalReport`, and `render_dashboard(output_path)`.
+3. **Surround Pipeline CLI Integration (`nearfield360.cli.pipeline`)**:
+   - Added `--selfcal/--no-selfcal` and `--selfcal-png` to `nearfield360 pipeline run`.
+   - Records `timings.selfcal_ms`, embeds `payload["selfcal"]` telemetry, sets `samples.selfcal = True`, prints `SelfCal complete:` stdout summary, and optionally writes the 1280×720 HUD PNG.
+
+---
+
+### 2. Key Findings & Autonomous Decision Log
+
+1. **Decision**: Keep `UNOBSERVABLE` evidence weight at `0.5` rather than `0.0`.
+   - *Rationale*: When a camera views an unmarked road patch (no painted lane lines in view), calibration observability is absent, not faulted; zeroing out unmapped views would blind occupancy fusion in unmarked lots. Only confirmed `FAULT` cameras (`>= 3.0°`) are quarantined at `0.0`.
+2. **Decision**: Test `FAULT` quarantine with a `3.5°` yaw knock rather than `3.5°` pitch.
+   - *Finding*: A `3.5°` pitch shift at 10 m displaces ground intersections by `> 3 m`, exceeding the 2.5 m stop-bar spacing and failing the ICP inlier gate (`UNOBSERVABLE`), whereas a `3.5°` lateral yaw knock shifts `y` by `~0.45 m`, converges cleanly inside the gate, and immediately triggers `FAULT` quarantine (`weight = 0.0`).
+3. **Decision**: Reuse `batch_masks` when `--batch-cameras` is active and fall back to `load_semantic_mask` otherwise in `pipeline run --selfcal`.
+   - *Rationale*: Avoids duplicate model inference or disk I/O while keeping `--selfcal` compatible with both ground-truth masks and live ONNX segmentation runs.
+
+---
+
+### 3. Verification & Quality Gates
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Pipeline stage unit tests | `uv run pytest tests/unit/selfcal/test_pipeline_stage.py` | 3 passed |
+| Pipeline `--selfcal` integration tests | `uv run pytest tests/unit/test_pipeline_selfcal.py` | 3 passed (including 3-frame live `FV` compensation) |
+| Full selfcal + pipeline selfcal coverage | `uv run pytest tests/unit/selfcal tests/unit/test_selfcal_cli.py tests/unit/test_pipeline_selfcal.py --cov=nearfield360.selfcal` | 103 passed, 98.14% coverage |
+| Existing pipeline CLI regression | `uv run pytest tests/unit/test_pipeline_cli.py tests/unit/test_pipeline_v2g.py` | 18 passed |
+| Release audit | `uv run nearfield360 release audit` | passed (41 groups) |
+| Lockfile, Pre-commit & Packaging | `uv lock --check`, `pre-commit --all-files`, `uv build`, `twine check` | all passed |

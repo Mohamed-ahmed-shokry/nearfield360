@@ -33,6 +33,12 @@ from nearfield360.selfcal.models import (
     rotation_matrix,
 )
 from nearfield360.selfcal.monitor import TRUSTED_STATUSES, DriftMonitor
+from nearfield360.selfcal.pipeline_stage import (
+    CameraSelfCalSnapshot,
+    DriftDiscountPolicy,
+    PipelineSelfCalReport,
+    SurroundSelfCalStage,
+)
 from nearfield360.selfcal.scene import (
     demo_fisheye_camera,
     demo_parking_aisle_map,
@@ -47,8 +53,10 @@ __all__ = [
     "TRUSTED_STATUSES",
     "AssociationRound",
     "CalibrationEstimate",
+    "CameraSelfCalSnapshot",
     "CompensationDecision",
     "CompensationRecord",
+    "DriftDiscountPolicy",
     "DriftMonitor",
     "DriftReport",
     "DriftStatus",
@@ -59,8 +67,10 @@ __all__ = [
     "ImageLandmarkCalibrator",
     "MaskExtractionResult",
     "NearestResult",
+    "PipelineSelfCalReport",
     "PolylineMap",
     "RotationDelta",
+    "SurroundSelfCalStage",
     "apply_rotation_delta",
     "associate_pixel_detections",
     "demo_fisheye_camera",
