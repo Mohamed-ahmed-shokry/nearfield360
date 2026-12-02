@@ -2716,14 +2716,14 @@ Phase 52 wired `SurroundSelfCalStage` into `nearfield360 pipeline run --selfcal`
 
 ### 5. Micro-Task Breakdown
 
-1. [ ] `docs(roadmap): define Phase 53 closed-loop self-calibration feedback scope`
-2. [ ] `feat(selfcal): add apply_drift_discount and active_camera lookup to pipeline_stage`
-3. [ ] `feat(selfcal): track closed-loop feedback counters in PipelineSelfCalReport`
-4. [ ] `test(selfcal): verify apply_drift_discount and active_camera lookup`
-5. [ ] `feat(selfcal): export apply_drift_discount from package init`
-6. [ ] `feat(occupancy): support camera_override and evidence_scale in _frame_evidence`
-7. [ ] `feat(pipeline): close selfcal feedback loop for occupancy and obstacle footprints`
-8. [ ] `test(pipeline): verify closed-loop evidence discounting, active compensation, and fault suppression`
-9. [ ] `docs(readme): document closed-loop selfcal feedback in pipeline run`
-10. [ ] `docs(progress): record Phase 53 implementation, Decision Log, and quality gates`
-11. [ ] `docs(roadmap): mark Phase 53 micro-tasks and acceptance criteria completed`
+1. [x] `docs(roadmap): define Phase 53 closed-loop self-calibration feedback scope`
+2. [x] `feat(selfcal): add apply_drift_discount and active_camera lookup to pipeline_stage`
+3. [x] `feat(selfcal): track closed-loop feedback counters in PipelineSelfCalReport`
+4. [x] `test(selfcal): verify apply_drift_discount and active_camera lookup`
+5. [x] `feat(selfcal): export apply_drift_discount from package init`
+6. [x] `feat(occupancy): support camera_override and evidence_scale in _frame_evidence`
+7. [x] `feat(pipeline): close selfcal feedback loop for occupancy and obstacle footprints`
+8. [x] `test(pipeline): verify closed-loop evidence discounting, active compensation, and fault suppression`
+9. [x] `docs(readme): document closed-loop selfcal feedback in pipeline run`
+10. [x] `docs(progress): record Phase 53 implementation, Decision Log, and quality gates`
+11. [x] `docs(roadmap): mark Phase 53 micro-tasks and acceptance criteria completed`
