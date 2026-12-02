@@ -4105,3 +4105,53 @@ Phase 52 integrates the complete online self-calibration stack (Phases 49–51) 
 | Existing pipeline CLI regression | `uv run pytest tests/unit/test_pipeline_cli.py tests/unit/test_pipeline_v2g.py` | 18 passed |
 | Release audit | `uv run nearfield360 release audit` | passed (41 groups) |
 | Lockfile, Pre-commit & Packaging | `uv lock --check`, `pre-commit --all-files`, `uv build`, `twine check` | all passed |
+
+## Phase 53: Closed-Loop Self-Calibration Feedback in Surround Pipeline (Active Extrinsic Compensation & Drift-Discounted Bayesian Occupancy Fusion)
+
+**Status:** Completed
+**Repository Branch:** `phase/closed-loop-selfcal-feedback`
+**Test Suite:** 106 selfcal + pipeline selfcal tests passed (0 failures); 16 existing pipeline CLI tests passed
+**Type Checking:** `mypy --strict` clean (302 source files)
+**Linting & Style:** `ruff check` and `ruff format --check` clean; `pre-commit run --all-files` clean
+**Test Coverage:** 98.03% branch coverage across `nearfield360.selfcal` (`pipeline_stage.py` 97%)
+**CLI Command Groups:** 41 registered groups
+
+---
+
+### 1. Milestone Objectives & Scope
+
+Phase 53 closes the active perception feedback loop inside `nearfield360 pipeline run --selfcal`:
+
+1. **Drift Discounting & Active Camera Lookup (`nearfield360.selfcal.pipeline_stage`)**:
+   - Added `apply_drift_discount(evidence, weight)` validating `weight in [0.0, 1.0]` and scaling `OccupancyEvidence` mass symmetrically with `apply_health_discount`.
+   - Added `SurroundSelfCalStage.active_camera(camera_id)` for O(1) lookup of compensated cameras.
+   - Extended `PipelineSelfCalReport` with closed-loop feedback telemetry (`closed_loop_feedback`, `compensated_camera_frames`, `quarantined_camera_frames`).
+2. **Occupancy Evidence Hook (`nearfield360.cli.occupancy._frame_evidence`)**:
+   - Added backwards-compatible `camera_override: CalibratedCamera | None = None` and `evidence_scale: float = 1.0`, stacking drift discounting cleanly with `health_aware` discounting.
+3. **Closed-Loop Pipeline Execution (`nearfield360.cli.pipeline`)**:
+   - Added optional `camera_override` to `_frame_footprints`.
+   - Moved `selfcal_stage.process_frame(...)` to the start of each four-camera frame so compensated `active_camera` extrinsics and `evidence_weight` immediately feed `_frame_evidence` and `_frame_footprints`.
+   - Suppressed dynamic obstacle footprints from quarantined (`FAULT`, `weight == 0.0`) cameras to prevent phantom obstacle tracks.
+
+---
+
+### 2. Key Findings & Autonomous Decision Log
+
+1. **Decision**: Run `selfcal_stage.process_frame(...)` at the start of each frame before `_frame_evidence` and `_frame_footprints`.
+   - *Rationale*: Running self-calibration before occupancy rasterization and detection footprinting allows the very frame that triggers compensation or `FAULT` quarantine to benefit immediately with zero 1-frame lag.
+2. **Decision**: Stack `apply_drift_discount` multiplicatively alongside `apply_health_discount` via `OccupancyEvidence.scale(weight)`.
+   - *Rationale*: Camera lens health (soiling/blur) and extrinsic calibration drift are independent failure modes; multiplicative scaling preserves Bayesian Beta-posterior semantics and strictly increases posterior uncertainty (`mean_uncertainty`, `max_uncertainty`) when evidence is discounted.
+3. **Decision**: Suppress dynamic obstacle detections from cameras with `drift_weight == 0.0` (`FAULT`).
+   - *Rationale*: A camera knocked off-axis by `>= 3.0°` projects bounding boxes meters away from true obstacle locations; suppressing its footprints prevents phantom collision tracks while the remaining healthy cameras continue tracking.
+
+---
+
+### 3. Verification & Quality Gates
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Pipeline stage unit tests | `uv run pytest tests/unit/selfcal/test_pipeline_stage.py` | 4 passed |
+| Closed-loop pipeline integration tests | `uv run pytest tests/unit/test_pipeline_selfcal.py` | 5 passed (discounting, active compensation, FAULT track suppression) |
+| Full selfcal + pipeline coverage | `uv run pytest tests/unit/selfcal tests/unit/test_selfcal_cli.py tests/unit/test_pipeline_selfcal.py --cov=nearfield360.selfcal` | 106 passed, 98.03% coverage |
+| Existing pipeline CLI regression | `uv run pytest tests/unit/test_pipeline_cli.py` | 16 passed |
+| Release audit, lockfile, pre-commit, packaging | `uv lock --check`, `pre-commit --all-files`, `release audit`, `uv build`, `twine check` | all passed |
