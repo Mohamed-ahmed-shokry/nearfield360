@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -11,7 +12,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from nearfield360.config import SelfCalConfig
 from nearfield360.data.woodscape import CameraId
+from nearfield360.geometry.camera import CalibratedCamera
 from nearfield360.geometry.rig import SurroundRig
+from nearfield360.occupancy.evidence import OccupancyEvidence
 from nearfield360.selfcal.association import PolylineMap
 from nearfield360.selfcal.compensation import (
     CompensationDecision,
@@ -55,6 +58,13 @@ class DriftDiscountPolicy(BaseModel):
             DriftStatus.UNOBSERVABLE: self.unobservable_weight,
         }
         return mapping[status]
+
+
+def apply_drift_discount(evidence: OccupancyEvidence, weight: float) -> OccupancyEvidence:
+    """Scale Bayesian occupancy evidence by a camera's drift discount weight in ``[0, 1]``."""
+    if not math.isfinite(weight) or not 0.0 <= weight <= 1.0:
+        raise ValueError(f"drift discount weight must be in [0.0, 1.0], got {weight}")
+    return evidence.scale(weight)
 
 
 class CameraSelfCalSnapshot(BaseModel):
@@ -119,6 +129,15 @@ class SurroundSelfCalStage:
     def active_rig(self) -> SurroundRig | None:
         """Return the currently active (compensated) SurroundRig, or None before frame 1."""
         return None if self._manager is None else self._manager.active_rig
+
+    def active_camera(self, camera_id: CameraId) -> CalibratedCamera | None:
+        """Return the currently active (compensated) CalibratedCamera, or None if unseen."""
+        if self._manager is None:
+            return None
+        try:
+            return self._manager.active_camera(camera_id)
+        except KeyError:
+            return None
 
     def process_frame(
         self,
