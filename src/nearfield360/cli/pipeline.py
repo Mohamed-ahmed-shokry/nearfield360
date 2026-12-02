@@ -280,10 +280,11 @@ def _frame_footprints(
     sample: WoodScapeSample,
     det_engine: ObjectDetectionEngine | None = None,
     precomputed_detections: tuple[DetectionAnnotation, ...] | None = None,
+    camera_override: CalibratedCamera | None = None,
 ) -> list[GroundFootprint]:
     """Load detections for one sample and project them onto the ground plane."""
     config = get_state(context).config
-    if sample.calibration_path is None:
+    if sample.calibration_path is None and camera_override is None:
         return []
     detections: tuple[DetectionAnnotation, ...] | None
     if precomputed_detections is not None:
@@ -292,16 +293,21 @@ def _frame_footprints(
         detections = _load_detections(context, sample, det_engine)
     if not detections:
         return []
-    try:
-        calib = load_calibration(sample.calibration_path)
-        camera = CalibratedCamera.from_calibration(calib, theta_max=config.geometry.theta_max)
-    except Exception as exc:
-        typer.secho(
-            f"Error processing {sample.key.stem}: {exc}",
-            fg=typer.colors.RED,
-            err=True,
-        )
-        raise typer.Exit(code=1) from None
+    if camera_override is not None:
+        camera = camera_override
+    else:
+        if sample.calibration_path is None:
+            return []
+        try:
+            calib = load_calibration(sample.calibration_path)
+            camera = CalibratedCamera.from_calibration(calib, theta_max=config.geometry.theta_max)
+        except Exception as exc:
+            typer.secho(
+                f"Error processing {sample.key.stem}: {exc}",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(code=1) from None
     return project_detections(
         detections,
         camera=camera,
@@ -749,38 +755,6 @@ def run_pipeline(
                 batch_dets = det_engine.predict_batch_annotations(rgb_images)
                 tracking_ms += (time.perf_counter() - t_trk_b) * 1000.0
 
-        for i, sample in enumerate(frame_samples):
-            t_occ = time.perf_counter()
-            precomputed_m = batch_masks[i] if batch_masks is not None else None
-            evidence, report = _frame_evidence(
-                context,
-                sample,
-                grid,
-                policy,
-                theta_max=None,
-                health_aware=health_aware,
-                model_engine=model_engine if batch_masks is None else None,
-                precomputed_mask=precomputed_m,
-                markings_out=markings_mask if slots else None,
-            )
-            occupancy_ms += (time.perf_counter() - t_occ) * 1000.0
-            if report is not None:
-                health_reports.append(report)
-            per_camera_counts[sample.key.camera.value] += 1
-            frame_evidence = evidence if frame_evidence is None else frame_evidence.add(evidence)
-
-            t_trk = time.perf_counter()
-            precomputed_d = batch_dets[i] if batch_dets is not None else None
-            footprints.extend(
-                _frame_footprints(
-                    context,
-                    sample,
-                    det_engine if batch_dets is None else None,
-                    precomputed_detections=precomputed_d,
-                )
-            )
-            tracking_ms += (time.perf_counter() - t_trk) * 1000.0
-
         if selfcal_stage is not None:
             t_sc = time.perf_counter()
             sc_cameras: list[CalibratedCamera] = []
@@ -800,6 +774,52 @@ def run_pipeline(
                 selfcal_stage.process_frame(SurroundRig(sc_cameras), sc_masks)
             selfcal_ms += (time.perf_counter() - t_sc) * 1000.0
 
+        for i, sample in enumerate(frame_samples):
+            t_occ = time.perf_counter()
+            precomputed_m = batch_masks[i] if batch_masks is not None else None
+            cam_override = (
+                selfcal_stage.active_camera(sample.key.camera)
+                if selfcal_stage is not None
+                else None
+            )
+            drift_weight = (
+                selfcal_stage.evidence_weight(sample.key.camera)
+                if selfcal_stage is not None
+                else 1.0
+            )
+            evidence, report = _frame_evidence(
+                context,
+                sample,
+                grid,
+                policy,
+                theta_max=None,
+                health_aware=health_aware,
+                model_engine=model_engine if batch_masks is None else None,
+                precomputed_mask=precomputed_m,
+                markings_out=markings_mask if slots else None,
+                camera_override=cam_override,
+                evidence_scale=drift_weight,
+            )
+            occupancy_ms += (time.perf_counter() - t_occ) * 1000.0
+            if report is not None:
+                health_reports.append(report)
+            per_camera_counts[sample.key.camera.value] += 1
+            frame_evidence = evidence if frame_evidence is None else frame_evidence.add(evidence)
+
+            t_trk = time.perf_counter()
+            if drift_weight > 0.0:
+                precomputed_d = batch_dets[i] if batch_dets is not None else None
+                footprints.extend(
+                    _frame_footprints(
+                        context,
+                        sample,
+                        det_engine if batch_dets is None else None,
+                        precomputed_detections=precomputed_d,
+                        camera_override=cam_override,
+                    )
+                )
+            tracking_ms += (time.perf_counter() - t_trk) * 1000.0
+
         active_obstacles = tracker.update(footprints)
         if frame_evidence is not None:
             fused = frame_evidence if fused is None else fused.add(frame_evidence)
@@ -815,7 +835,7 @@ def run_pipeline(
     selfcal_payload: dict[str, Any] | None = None
     if selfcal_stage is not None:
         timings["selfcal_ms"] = selfcal_ms
-        selfcal_payload = selfcal_stage.summary().model_dump(mode="json")
+        selfcal_payload = selfcal_stage.summary(closed_loop_feedback=True).model_dump(mode="json")
 
     if fused is None:
         typer.secho(
