@@ -2674,3 +2674,56 @@ Phases 49–51 built the complete self-calibration stack (estimator, drift monit
 8. [x] `docs(readme): document pipeline run --selfcal integration`
 9. [x] `docs(progress): record Phase 52 implementation, Decision Log, and quality gates`
 10. [x] `docs(roadmap): mark Phase 52 micro-tasks and acceptance criteria completed`
+
+## Phase 53: Closed-Loop Self-Calibration Feedback in Surround Pipeline (Active Extrinsic Compensation & Drift-Discounted Bayesian Occupancy Fusion, Roadmap Item 44)
+
+### 1. Objective & Scope
+
+Phase 52 wired `SurroundSelfCalStage` into `nearfield360 pipeline run --selfcal` in monitor/telemetry mode, computing drift weights and compensated cameras without feeding them back into occupancy rasterization or dynamic obstacle footprinting. Phase 53 closes the active control/perception feedback loop:
+
+- **Drift Evidence Discounting (`nearfield360.selfcal.pipeline_stage`)**:
+  - `apply_drift_discount(evidence: OccupancyEvidence, weight: float) -> OccupancyEvidence`: validates `weight in [0.0, 1.0]` and scales Bayesian occupancy evidence mass symmetrically with `apply_health_discount`.
+  - `SurroundSelfCalStage.active_camera(camera_id: CameraId) -> CalibratedCamera | None`: O(1) lookup for the currently active (compensated) camera.
+  - Extend `PipelineSelfCalReport` with closed-loop feedback counters (`closed_loop_feedback`, `compensated_camera_frames`, `quarantined_camera_frames`).
+- **Backwards-Compatible Occupancy Hook (`nearfield360.cli.occupancy._frame_evidence`)**:
+  - Add optional `camera_override: CalibratedCamera | None = None` (replaces factory `_build_camera` when supplied) and `evidence_scale: float = 1.0` (applies `apply_drift_discount` when `< 1.0`, stacking cleanly with `health_aware` discounting).
+- **Closed-Loop Pipeline Execution (`nearfield360.cli.pipeline`)**:
+  - Add optional `camera_override: CalibratedCamera | None = None` to `_frame_footprints`.
+  - Run `selfcal_stage.process_frame(...)` at the **start** of each surround frame so compensated `active_camera` extrinsics and `evidence_weight` immediately feed `_frame_evidence` and `_frame_footprints`.
+  - Suppress dynamic obstacle footprints from quarantined (`FAULT`, `weight == 0.0`) cameras while preserving healthy cameras.
+
+### 2. Acceptance Criteria
+
+| ID | Criterion | Verification Method |
+|---|---|---|
+| AC-1 | `apply_drift_discount` validates `[0, 1]` bounds, scales `OccupancyEvidence` mass, and zeros evidence at `0.0` | `uv run pytest tests/unit/selfcal/test_pipeline_stage.py` |
+| AC-2 | `SurroundSelfCalStage.active_camera` returns `None` before frame 1 and the compensated `CalibratedCamera` after application | `uv run pytest tests/unit/selfcal/test_pipeline_stage.py` |
+| AC-3 | `_frame_evidence` supports `camera_override` and `evidence_scale` with full backwards compatibility | `uv run pytest tests/unit/test_pipeline_selfcal.py` |
+| AC-4 | `pipeline run --selfcal` actively discounts Bayesian occupancy evidence mass compared to `--no-selfcal` | `uv run pytest tests/unit/test_pipeline_selfcal.py` |
+| AC-5 | `pipeline run --selfcal` uses compensated extrinsics on drifted cameras and suppresses detections from `FAULT`-quarantined cameras | `uv run pytest tests/unit/test_pipeline_selfcal.py` |
+| AC-6 | All local CI-parity checks and remote CI workflow runs pass 100% | `uv run pre-commit run --all-files`, remote CI green |
+
+### 3. Validation Plan
+
+1. Focused tests: `uv run pytest tests/unit/selfcal tests/unit/test_selfcal_cli.py tests/unit/test_pipeline_selfcal.py tests/unit/test_pipeline_cli.py --cov=nearfield360.selfcal`.
+2. Local CI parity: `uv lock --check`, `uv run pre-commit run --all-files --show-diff-on-failure`, `uv run nearfield360 release audit`, `uv build`, `uv run twine check dist/*`.
+3. Remote CI: all 6 GitHub Actions jobs green on the phase branch Draft PR.
+
+### 4. Exclusions
+
+- Persistent calibration write-back to disk or EEPROM.
+- Changing the default `DriftDiscountPolicy` weight constants.
+
+### 5. Micro-Task Breakdown
+
+1. [ ] `docs(roadmap): define Phase 53 closed-loop self-calibration feedback scope`
+2. [ ] `feat(selfcal): add apply_drift_discount and active_camera lookup to pipeline_stage`
+3. [ ] `feat(selfcal): track closed-loop feedback counters in PipelineSelfCalReport`
+4. [ ] `test(selfcal): verify apply_drift_discount and active_camera lookup`
+5. [ ] `feat(selfcal): export apply_drift_discount from package init`
+6. [ ] `feat(occupancy): support camera_override and evidence_scale in _frame_evidence`
+7. [ ] `feat(pipeline): close selfcal feedback loop for occupancy and obstacle footprints`
+8. [ ] `test(pipeline): verify closed-loop evidence discounting, active compensation, and fault suppression`
+9. [ ] `docs(readme): document closed-loop selfcal feedback in pipeline run`
+10. [ ] `docs(progress): record Phase 53 implementation, Decision Log, and quality gates`
+11. [ ] `docs(roadmap): mark Phase 53 micro-tasks and acceptance criteria completed`
