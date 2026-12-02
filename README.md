@@ -1721,7 +1721,7 @@ uv run nearfield360 selfcal compensate --camera FV --pitch 1.4 --frames 6 --roll
 uv run nearfield360 selfcal compensate --json --output outputs/selfcal_compensate.json
 ```
 
-Run online self-calibration, drift-aware Bayesian evidence weighting, and optional HUD export directly inside the four-camera surround pipeline:
+Run closed-loop online self-calibration inside the four-camera surround pipeline — actively feeding compensated extrinsics into BEV occupancy & obstacle footprinting, scaling Bayesian occupancy evidence by drift status, suppressing detections from `FAULT`-quarantined cameras, and optionally exporting the HUD:
 
 ```powershell
 uv run nearfield360 pipeline run --root D:\datasets\woodscape --samples 3 --selfcal --selfcal-png outputs/pipeline_selfcal_hud.png
