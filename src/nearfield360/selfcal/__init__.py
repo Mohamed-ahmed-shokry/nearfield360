@@ -38,6 +38,7 @@ from nearfield360.selfcal.pipeline_stage import (
     DriftDiscountPolicy,
     PipelineSelfCalReport,
     SurroundSelfCalStage,
+    apply_drift_discount,
 )
 from nearfield360.selfcal.scene import (
     demo_fisheye_camera,
@@ -71,6 +72,7 @@ __all__ = [
     "PolylineMap",
     "RotationDelta",
     "SurroundSelfCalStage",
+    "apply_drift_discount",
     "apply_rotation_delta",
     "associate_pixel_detections",
     "demo_fisheye_camera",

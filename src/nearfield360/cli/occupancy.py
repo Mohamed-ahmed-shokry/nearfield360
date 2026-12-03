@@ -45,6 +45,7 @@ from nearfield360.occupancy import (
 )
 from nearfield360.perception.evaluation import environment_metadata
 from nearfield360.perception.inference import SemanticSegmentationEngine
+from nearfield360.selfcal.pipeline_stage import apply_drift_discount
 from nearfield360.utils.artifacts import ArtifactError, write_json
 
 occupancy_app = typer.Typer(
@@ -282,9 +283,15 @@ def _frame_evidence(
     model_engine: SemanticSegmentationEngine | None = None,
     precomputed_mask: np.ndarray | None = None,
     markings_out: np.ndarray | None = None,
+    camera_override: CalibratedCamera | None = None,
+    evidence_scale: float = 1.0,
 ) -> tuple[OccupancyEvidence, CameraHealthReport | None]:
     config = get_state(context).config
-    camera = _build_camera(context, sample, theta_max)
+    camera = (
+        camera_override
+        if camera_override is not None
+        else _build_camera(context, sample, theta_max)
+    )
     if precomputed_mask is not None:
         mask = precomputed_mask
     elif model_engine is not None:
@@ -366,6 +373,9 @@ def _frame_evidence(
                 fg=typer.colors.YELLOW,
                 err=True,
             )
+
+    if evidence_scale < 1.0:
+        evidence = apply_drift_discount(evidence, evidence_scale)
 
     return evidence, report
 
