@@ -13,6 +13,14 @@ from nearfield360.selfcal.compensation import (
     ExtrinsicCompensationManager,
     apply_rotation_delta,
 )
+from nearfield360.selfcal.crossview import (
+    ADJACENT_CAMERA_PAIRS,
+    CrossViewConsistencyReport,
+    CrossViewPairResult,
+    check_crossview_consistency,
+    demo_four_camera_rig,
+    synthesize_crossview_correspondences,
+)
 from nearfield360.selfcal.estimator import ExtrinsicSelfCalibrator
 from nearfield360.selfcal.icp import (
     AssociationRound,
@@ -33,6 +41,15 @@ from nearfield360.selfcal.models import (
     rotation_matrix,
 )
 from nearfield360.selfcal.monitor import TRUSTED_STATUSES, DriftMonitor
+from nearfield360.selfcal.persistence import (
+    OVERRIDE_SCHEMA_VERSION,
+    SignedCalibrationOverride,
+    apply_signed_override_to_rig,
+    load_signed_override,
+    save_signed_override,
+    sign_calibration_override,
+    verify_calibration_override,
+)
 from nearfield360.selfcal.pipeline_stage import (
     CameraSelfCalSnapshot,
     DriftDiscountPolicy,
@@ -50,13 +67,17 @@ from nearfield360.selfcal.synthetic import DEFAULT_CAMERA_ORIGIN, synthesize_obs
 from nearfield360.selfcal.viz import render_selfcal_dashboard
 
 __all__ = [
+    "ADJACENT_CAMERA_PAIRS",
     "DEFAULT_CAMERA_ORIGIN",
+    "OVERRIDE_SCHEMA_VERSION",
     "TRUSTED_STATUSES",
     "AssociationRound",
     "CalibrationEstimate",
     "CameraSelfCalSnapshot",
     "CompensationDecision",
     "CompensationRecord",
+    "CrossViewConsistencyReport",
+    "CrossViewPairResult",
     "DriftDiscountPolicy",
     "DriftMonitor",
     "DriftReport",
@@ -71,17 +92,26 @@ __all__ = [
     "PipelineSelfCalReport",
     "PolylineMap",
     "RotationDelta",
+    "SignedCalibrationOverride",
     "SurroundSelfCalStage",
     "apply_drift_discount",
     "apply_rotation_delta",
+    "apply_signed_override_to_rig",
     "associate_pixel_detections",
+    "check_crossview_consistency",
     "demo_fisheye_camera",
+    "demo_four_camera_rig",
     "demo_parking_aisle_map",
     "demo_parking_aisle_polylines",
     "extract_landmark_pixels",
+    "load_signed_override",
     "render_selfcal_dashboard",
     "render_synthetic_semantic_mask",
     "rotation_matrix",
+    "save_signed_override",
+    "sign_calibration_override",
+    "synthesize_crossview_correspondences",
     "synthesize_observations",
     "synthesize_pixel_detections",
+    "verify_calibration_override",
 ]
