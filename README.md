@@ -1727,7 +1727,21 @@ Run closed-loop online self-calibration inside the four-camera surround pipeline
 uv run nearfield360 pipeline run --root D:\datasets\woodscape --samples 3 --selfcal --selfcal-png outputs/pipeline_selfcal_hud.png
 ```
 
-Audit the subsystem, including end-to-end accuracy checks on 20% outlier landmarks, pixel-space ICP, semantic-mask ICP, and atomic compensation with rollback:
+Audit multi-camera cross-view ground-plane consistency across all four overlapping surround camera pairs (`FV-MVL`, `FV-MVR`, `RV-MVL`, `RV-MVR`) before and after drift compensation:
+
+```powershell
+uv run nearfield360 selfcal crossview --drift-cam FV --drift-deg 1.5 --threshold 0.15
+uv run nearfield360 selfcal crossview --json --output outputs/selfcal_crossview.json
+```
+
+Sign, atomically persist, and cryptographically verify a tamper-evident HMAC-SHA256 calibration override artifact across vehicle power cycles:
+
+```powershell
+uv run nearfield360 selfcal persist --vehicle-id AVP-VEH-001 --camera FV --pitch 1.2 --output outputs/selfcal_override.json
+uv run nearfield360 selfcal persist --vehicle-id AVP-VEH-001 --camera FV --pitch 1.2 --output outputs/selfcal_override.json --json
+```
+
+Audit the subsystem (13 checks), including end-to-end accuracy checks on 20% outlier landmarks, pixel-space ICP, semantic-mask ICP, atomic compensation with rollback, multi-camera cross-view consistency, and HMAC tamper rejection:
 
 ```powershell
 uv run nearfield360 selfcal audit
