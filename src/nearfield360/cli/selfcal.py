@@ -37,6 +37,7 @@ from nearfield360.selfcal.persistence import (
     load_signed_override,
     save_signed_override,
     sign_calibration_override,
+    verify_calibration_override,
 )
 from nearfield360.selfcal.scene import (
     demo_fisheye_camera,
@@ -559,6 +560,39 @@ def selfcal_audit(
         and comp_rolled.decision.value == "ROLLED_BACK"
         and comp_manager.applied_delta(CameraId.FRONT) == RotationDelta()
     )
+    cv_rig = demo_four_camera_rig()
+    cv_drift = RotationDelta.from_degrees(pitch=1.5)
+    cv_corr = synthesize_crossview_correspondences(
+        cv_rig,
+        drifted_deltas={CameraId.FRONT: cv_drift},
+        points_per_pair=12,
+        pixel_noise_px=0.5,
+        seed=0,
+    )
+    cv_before = check_crossview_consistency(cv_rig, cv_corr, threshold_m=0.15)
+    cv_after = check_crossview_consistency(
+        SurroundRig(
+            [
+                apply_rotation_delta(cam, cv_drift) if cam.name == CameraId.FRONT else cam
+                for cam in cv_rig
+            ]
+        ),
+        cv_corr,
+        threshold_m=0.15,
+    )
+    crossview_ok = (not cv_before.overall_consistent) and cv_after.overall_consistent
+    audit_hmac_material = "nearfield360-audit-hmac-material"
+    signed_override = sign_calibration_override(
+        {CameraId.FRONT: cv_drift},
+        vehicle_id="AVP-AUDIT-001",
+        secret_key=audit_hmac_material,
+    )
+    tampered_override = signed_override.model_copy(
+        update={"deltas": {CameraId.FRONT.value: RotationDelta.from_degrees(pitch=2.0)}}
+    )
+    persistence_ok = verify_calibration_override(
+        signed_override, secret_key=audit_hmac_material
+    ) and (not verify_calibration_override(tampered_override, secret_key=audit_hmac_material))
     checks = [
         (
             "Drift thresholds strictly ordered",
@@ -580,6 +614,14 @@ def selfcal_audit(
             mask_icp.converged and mask_icp.estimate.observable and mask_error_deg < 0.05,
         ),
         ("Atomic extrinsic compensation applies and rolls back to factory rig", comp_ok),
+        (
+            "Cross-view consistency detects 1.5 deg drift and recovers after compensation",
+            crossview_ok,
+        ),
+        (
+            "HMAC-signed calibration override verifies valid payload and rejects tampering",
+            persistence_ok,
+        ),
     ]
     compliant = all(passed for _, passed in checks)
     payload = {
