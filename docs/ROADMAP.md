@@ -2727,3 +2727,59 @@ Phase 52 wired `SurroundSelfCalStage` into `nearfield360 pipeline run --selfcal`
 9. [x] `docs(readme): document closed-loop selfcal feedback in pipeline run`
 10. [x] `docs(progress): record Phase 53 implementation, Decision Log, and quality gates`
 11. [x] `docs(roadmap): mark Phase 53 micro-tasks and acceptance criteria completed`
+
+## Phase 54: Multi-Camera Cross-View Extrinsic Consistency Checking & Signed Calibration Override Persistence (Roadmap Item 45)
+
+### 1. Objective & Scope
+
+Phases 49–53 calibrate each camera independently in memory. Phase 54 adds inter-camera geometric verification across overlapping surround fisheye views and tamper-evident persistence across vehicle power cycles:
+
+- **Multi-Camera Cross-View Consistency (`nearfield360.selfcal.crossview`)**:
+  - Evaluates ground-plane projection discrepancy across adjacent overlapping surround camera pairs (`(FV, MVL)`, `(FV, MVR)`, `(RV, MVL)`, `(RV, MVR)`).
+  - Models: `CrossViewPairResult` and `CrossViewConsistencyReport`.
+  - Functions: `check_crossview_consistency(...)`, `demo_four_camera_rig()`, and `synthesize_crossview_correspondences(...)`.
+- **Signed Calibration Override Persistence (`nearfield360.selfcal.persistence`)**:
+  - Canonical JSON SHA-256 + HMAC-SHA256 signed `SignedCalibrationOverride` schema (UN R155 / ISO/SAE 21434 tamper-evidence).
+  - Functions: `sign_calibration_override`, `verify_calibration_override`, `save_signed_override`, `load_signed_override`, and `apply_signed_override_to_rig`.
+- **CLI (`nearfield360.cli.selfcal`)**:
+  - Adds `nearfield360 selfcal crossview` and `nearfield360 selfcal persist`.
+  - Extends `nearfield360 selfcal audit` to 13 checks covering cross-view consistency and HMAC tamper rejection.
+
+### 2. Acceptance Criteria
+
+| ID | Criterion | Verification Method |
+|---|---|---|
+| AC-1 | `check_crossview_consistency` reports consistent (`rms <= 0.15 m`) on a calibrated 4-camera rig and flags inconsistent when one camera drifts by `1.5°` | `uv run pytest tests/unit/selfcal/test_crossview.py` |
+| AC-2 | Applying compensation to the drifted camera restores cross-view consistency (`overall_consistent=True`) | `uv run pytest tests/unit/selfcal/test_crossview.py` |
+| AC-3 | `sign_calibration_override` / `load_signed_override` round-trip cleanly and reject tampered deltas, timestamps, or wrong keys | `uv run pytest tests/unit/selfcal/test_persistence.py` |
+| AC-4 | `apply_signed_override_to_rig` verifies signature before updating `SurroundRig` extrinsics | `uv run pytest tests/unit/selfcal/test_persistence.py` |
+| AC-5 | `nearfield360 selfcal crossview` and `selfcal persist` execute end to end with JSON/artifact output; `selfcal audit` passes 13/13 checks | `uv run pytest tests/unit/test_selfcal_cli.py` |
+| AC-6 | All local CI-parity checks and remote CI workflow runs pass 100% | `uv run pre-commit run --all-files`, remote CI green |
+
+### 3. Validation Plan
+
+1. Focused tests: `uv run pytest tests/unit/selfcal tests/unit/test_selfcal_cli.py --cov=nearfield360.selfcal` with branch coverage at or above 85%.
+2. Local CI parity: `uv lock --check`, `uv run pre-commit run --all-files --show-diff-on-failure`, `uv run nearfield360 release audit`, `uv build`, `uv run twine check dist/*`.
+3. Remote CI: all 6 GitHub Actions jobs green on the phase branch Draft PR.
+
+### 4. Exclusions
+
+- Hardware Security Module (HSM) / TPM key storage (uses explicit caller-supplied HMAC key).
+- Joint 4-camera nonlinear bundle adjustment (cross-view module audits consistency; per-camera compensation corrects drift).
+
+### 5. Micro-Task Breakdown
+
+1. [ ] `docs(roadmap): define Phase 54 cross-view consistency and signed override persistence scope`
+2. [ ] `feat(selfcal): implement multi-camera cross-view extrinsic consistency checker`
+3. [ ] `feat(selfcal): add demo four-camera surround rig and cross-view correspondence synthesizer`
+4. [ ] `test(selfcal): verify cross-view consistency detection and post-compensation recovery`
+5. [ ] `feat(selfcal): implement HMAC-SHA256 signed calibration override persistence and rig loader`
+6. [ ] `test(selfcal): verify signed override round-trip, tamper rejection, and rig application`
+7. [ ] `feat(selfcal): export cross-view and persistence API from package init`
+8. [ ] `feat(cli): add nearfield360 selfcal crossview subcommand`
+9. [ ] `feat(cli): add nearfield360 selfcal persist subcommand`
+10. [ ] `feat(cli): extend selfcal audit with cross-view and tamper-detection checks`
+11. [ ] `test(cli): verify selfcal crossview, persist, and 13-check audit`
+12. [ ] `docs(readme): document selfcal crossview and persist workflows`
+13. [ ] `docs(progress): record Phase 54 implementation, Decision Log, and quality gates`
+14. [ ] `docs(roadmap): mark Phase 54 micro-tasks and acceptance criteria completed`
