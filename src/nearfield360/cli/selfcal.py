@@ -33,6 +33,11 @@ from nearfield360.selfcal.mask_extractor import (
 )
 from nearfield360.selfcal.models import CalibrationEstimate, RotationDelta
 from nearfield360.selfcal.monitor import DriftMonitor
+from nearfield360.selfcal.persistence import (
+    load_signed_override,
+    save_signed_override,
+    sign_calibration_override,
+)
 from nearfield360.selfcal.scene import (
     demo_fisheye_camera,
     demo_parking_aisle_map,
@@ -667,4 +672,54 @@ def crossview(
         f"Overall consistent: before={before.overall_consistent} "
         f"(worst {before.worst_rms_m:.4f} m) -> after={after.overall_consistent} "
         f"(worst {after.worst_rms_m:.4f} m)"
+    )
+
+
+@selfcal_app.command("persist")
+def persist(
+    vehicle_id: Annotated[
+        str, typer.Option("--vehicle-id", help="Vehicle identifier embedded in the signed payload.")
+    ] = "AVP-VEH-001",
+    camera: CameraOption = CameraId.FRONT,
+    pitch: Annotated[
+        float, typer.Option("--pitch", help="Pitch rotation override in degrees.")
+    ] = 1.2,
+    roll: Annotated[float, typer.Option("--roll", help="Roll rotation override in degrees.")] = 0.0,
+    yaw: Annotated[float, typer.Option("--yaw", help="Yaw rotation override in degrees.")] = 0.0,
+    signing_material: Annotated[
+        str, typer.Option("--secret", help="HMAC-SHA256 signing key for the override artifact.")
+    ] = "nearfield360-selfcal-demo-hmac",
+    output: Annotated[
+        Path,
+        typer.Option(
+            "--output",
+            "-o",
+            resolve_path=True,
+            help="Destination path for the signed calibration override JSON.",
+        ),
+    ] = Path("outputs/selfcal_override.json"),
+    as_json: JsonOption = False,
+) -> None:
+    """Sign, atomically save, and cryptographically verify a calibration override artifact."""
+    delta = RotationDelta.from_degrees(roll=roll, pitch=pitch, yaw=yaw)
+    signed = sign_calibration_override(
+        {camera: delta},
+        vehicle_id=vehicle_id,
+        secret_key=signing_material,
+    )
+    save_signed_override(output, signed, overwrite=True)
+    verified = load_signed_override(output, secret_key=signing_material)
+    payload: dict[str, Any] = {
+        "output_path": str(output),
+        "verified": True,
+        "override": verified.model_dump(mode="json"),
+    }
+    if as_json:
+        console.print_json(data=payload)
+        return
+    console.print(
+        f"Signed override written to [bold]{output}[/bold] "
+        f"(vehicle={verified.vehicle_id}, camera={camera.value}, "
+        f"sha256={verified.payload_sha256[:12]}..., hmac={verified.hmac_sha256[:12]}..., "
+        "[green]VERIFIED[/green])"
     )
