@@ -227,3 +227,73 @@ def test_cli_selfcal_compensate_applies_reduces_rms_and_rolls_back(tmp_path: Pat
     text = runner.invoke(app, ["selfcal", "compensate", "--pitch", "1.4", "--frames", "4"])
     assert text.exit_code == 0
     assert "compensation decision: APPLIED" in text.stdout
+
+
+def test_cli_selfcal_crossview_json_artifact_and_table(tmp_path: Path) -> None:
+    out_file = tmp_path / "crossview.json"
+    res = runner.invoke(
+        app,
+        [
+            "selfcal",
+            "crossview",
+            "--drift-cam",
+            "FV",
+            "--drift-deg",
+            "1.5",
+            "--threshold",
+            "0.15",
+            "--json",
+            "-o",
+            str(out_file),
+        ],
+    )
+
+    assert res.exit_code == 0
+    data = json.loads(res.stdout)
+    assert data["drift_camera"] == "FV"
+    assert data["before"]["overall_consistent"] is False
+    assert data["after"]["overall_consistent"] is True
+    assert data["after"]["worst_rms_m"] < data["before"]["worst_rms_m"]
+    assert json.loads(out_file.read_text(encoding="utf-8")) == data
+
+    text = runner.invoke(app, ["selfcal", "crossview", "--drift-deg", "1.5"])
+    assert text.exit_code == 0
+    assert "Cross-View Consistency Audit" in text.stdout
+    assert "FV-MVL" in text.stdout
+
+
+def test_cli_selfcal_persist_signs_writes_and_verifies(tmp_path: Path) -> None:
+    out_file = tmp_path / "signed_override.json"
+    res = runner.invoke(
+        app,
+        [
+            "selfcal",
+            "persist",
+            "--vehicle-id",
+            "AVP-TEST-099",
+            "--camera",
+            "MVL",
+            "--pitch",
+            "1.25",
+            "--output",
+            str(out_file),
+            "--json",
+        ],
+    )
+
+    assert res.exit_code == 0
+    data = json.loads(res.stdout)
+    assert data["verified"] is True
+    assert data["override"]["vehicle_id"] == "AVP-TEST-099"
+    assert "MVL" in data["override"]["deltas"]
+    assert out_file.exists()
+    assert json.loads(out_file.read_text(encoding="utf-8")) == data["override"]
+
+    plain_path = tmp_path / "plain_override.json"
+    plain = runner.invoke(
+        app,
+        ["selfcal", "persist", "--vehicle-id", "AVP-TEST-100", "--output", str(plain_path)],
+    )
+    assert plain.exit_code == 0
+    assert "VERIFIED" in plain.stdout
+    assert plain_path.exists()
