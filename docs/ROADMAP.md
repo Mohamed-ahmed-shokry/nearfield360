@@ -2674,3 +2674,112 @@ Phases 49–51 built the complete self-calibration stack (estimator, drift monit
 8. [x] `docs(readme): document pipeline run --selfcal integration`
 9. [x] `docs(progress): record Phase 52 implementation, Decision Log, and quality gates`
 10. [x] `docs(roadmap): mark Phase 52 micro-tasks and acceptance criteria completed`
+
+## Phase 53: Closed-Loop Self-Calibration Feedback in Surround Pipeline (Active Extrinsic Compensation & Drift-Discounted Bayesian Occupancy Fusion, Roadmap Item 44)
+
+### 1. Objective & Scope
+
+Phase 52 wired `SurroundSelfCalStage` into `nearfield360 pipeline run --selfcal` in monitor/telemetry mode, computing drift weights and compensated cameras without feeding them back into occupancy rasterization or dynamic obstacle footprinting. Phase 53 closes the active control/perception feedback loop:
+
+- **Drift Evidence Discounting (`nearfield360.selfcal.pipeline_stage`)**:
+  - `apply_drift_discount(evidence: OccupancyEvidence, weight: float) -> OccupancyEvidence`: validates `weight in [0.0, 1.0]` and scales Bayesian occupancy evidence mass symmetrically with `apply_health_discount`.
+  - `SurroundSelfCalStage.active_camera(camera_id: CameraId) -> CalibratedCamera | None`: O(1) lookup for the currently active (compensated) camera.
+  - Extend `PipelineSelfCalReport` with closed-loop feedback counters (`closed_loop_feedback`, `compensated_camera_frames`, `quarantined_camera_frames`).
+- **Backwards-Compatible Occupancy Hook (`nearfield360.cli.occupancy._frame_evidence`)**:
+  - Add optional `camera_override: CalibratedCamera | None = None` (replaces factory `_build_camera` when supplied) and `evidence_scale: float = 1.0` (applies `apply_drift_discount` when `< 1.0`, stacking cleanly with `health_aware` discounting).
+- **Closed-Loop Pipeline Execution (`nearfield360.cli.pipeline`)**:
+  - Add optional `camera_override: CalibratedCamera | None = None` to `_frame_footprints`.
+  - Run `selfcal_stage.process_frame(...)` at the **start** of each surround frame so compensated `active_camera` extrinsics and `evidence_weight` immediately feed `_frame_evidence` and `_frame_footprints`.
+  - Suppress dynamic obstacle footprints from quarantined (`FAULT`, `weight == 0.0`) cameras while preserving healthy cameras.
+
+### 2. Acceptance Criteria
+
+| ID | Criterion | Verification Method |
+|---|---|---|
+| AC-1 | `apply_drift_discount` validates `[0, 1]` bounds, scales `OccupancyEvidence` mass, and zeros evidence at `0.0` | `uv run pytest tests/unit/selfcal/test_pipeline_stage.py` |
+| AC-2 | `SurroundSelfCalStage.active_camera` returns `None` before frame 1 and the compensated `CalibratedCamera` after application | `uv run pytest tests/unit/selfcal/test_pipeline_stage.py` |
+| AC-3 | `_frame_evidence` supports `camera_override` and `evidence_scale` with full backwards compatibility | `uv run pytest tests/unit/test_pipeline_selfcal.py` |
+| AC-4 | `pipeline run --selfcal` actively discounts Bayesian occupancy evidence mass compared to `--no-selfcal` | `uv run pytest tests/unit/test_pipeline_selfcal.py` |
+| AC-5 | `pipeline run --selfcal` uses compensated extrinsics on drifted cameras and suppresses detections from `FAULT`-quarantined cameras | `uv run pytest tests/unit/test_pipeline_selfcal.py` |
+| AC-6 | All local CI-parity checks and remote CI workflow runs pass 100% | `uv run pre-commit run --all-files`, remote CI green |
+
+### 3. Validation Plan
+
+1. Focused tests: `uv run pytest tests/unit/selfcal tests/unit/test_selfcal_cli.py tests/unit/test_pipeline_selfcal.py tests/unit/test_pipeline_cli.py --cov=nearfield360.selfcal`.
+2. Local CI parity: `uv lock --check`, `uv run pre-commit run --all-files --show-diff-on-failure`, `uv run nearfield360 release audit`, `uv build`, `uv run twine check dist/*`.
+3. Remote CI: all 6 GitHub Actions jobs green on the phase branch Draft PR.
+
+### 4. Exclusions
+
+- Persistent calibration write-back to disk or EEPROM.
+- Changing the default `DriftDiscountPolicy` weight constants.
+
+### 5. Micro-Task Breakdown
+
+1. [x] `docs(roadmap): define Phase 53 closed-loop self-calibration feedback scope`
+2. [x] `feat(selfcal): add apply_drift_discount and active_camera lookup to pipeline_stage`
+3. [x] `feat(selfcal): track closed-loop feedback counters in PipelineSelfCalReport`
+4. [x] `test(selfcal): verify apply_drift_discount and active_camera lookup`
+5. [x] `feat(selfcal): export apply_drift_discount from package init`
+6. [x] `feat(occupancy): support camera_override and evidence_scale in _frame_evidence`
+7. [x] `feat(pipeline): close selfcal feedback loop for occupancy and obstacle footprints`
+8. [x] `test(pipeline): verify closed-loop evidence discounting, active compensation, and fault suppression`
+9. [x] `docs(readme): document closed-loop selfcal feedback in pipeline run`
+10. [x] `docs(progress): record Phase 53 implementation, Decision Log, and quality gates`
+11. [x] `docs(roadmap): mark Phase 53 micro-tasks and acceptance criteria completed`
+
+## Phase 54: Multi-Camera Cross-View Extrinsic Consistency Checking & Signed Calibration Override Persistence (Roadmap Item 45)
+
+### 1. Objective & Scope
+
+Phases 49–53 calibrate each camera independently in memory. Phase 54 adds inter-camera geometric verification across overlapping surround fisheye views and tamper-evident persistence across vehicle power cycles:
+
+- **Multi-Camera Cross-View Consistency (`nearfield360.selfcal.crossview`)**:
+  - Evaluates ground-plane projection discrepancy across adjacent overlapping surround camera pairs (`(FV, MVL)`, `(FV, MVR)`, `(RV, MVL)`, `(RV, MVR)`).
+  - Models: `CrossViewPairResult` and `CrossViewConsistencyReport`.
+  - Functions: `check_crossview_consistency(...)`, `demo_four_camera_rig()`, and `synthesize_crossview_correspondences(...)`.
+- **Signed Calibration Override Persistence (`nearfield360.selfcal.persistence`)**:
+  - Canonical JSON SHA-256 + HMAC-SHA256 signed `SignedCalibrationOverride` schema (UN R155 / ISO/SAE 21434 tamper-evidence).
+  - Functions: `sign_calibration_override`, `verify_calibration_override`, `save_signed_override`, `load_signed_override`, and `apply_signed_override_to_rig`.
+- **CLI (`nearfield360.cli.selfcal`)**:
+  - Adds `nearfield360 selfcal crossview` and `nearfield360 selfcal persist`.
+  - Extends `nearfield360 selfcal audit` to 13 checks covering cross-view consistency and HMAC tamper rejection.
+
+### 2. Acceptance Criteria
+
+| ID | Criterion | Verification Method |
+|---|---|---|
+| AC-1 | `check_crossview_consistency` reports consistent (`rms <= 0.15 m`) on a calibrated 4-camera rig and flags inconsistent when one camera drifts by `1.5°` | `uv run pytest tests/unit/selfcal/test_crossview.py` |
+| AC-2 | Applying compensation to the drifted camera restores cross-view consistency (`overall_consistent=True`) | `uv run pytest tests/unit/selfcal/test_crossview.py` |
+| AC-3 | `sign_calibration_override` / `load_signed_override` round-trip cleanly and reject tampered deltas, timestamps, or wrong keys | `uv run pytest tests/unit/selfcal/test_persistence.py` |
+| AC-4 | `apply_signed_override_to_rig` verifies signature before updating `SurroundRig` extrinsics | `uv run pytest tests/unit/selfcal/test_persistence.py` |
+| AC-5 | `nearfield360 selfcal crossview` and `selfcal persist` execute end to end with JSON/artifact output; `selfcal audit` passes 13/13 checks | `uv run pytest tests/unit/test_selfcal_cli.py` |
+| AC-6 | All local CI-parity checks and remote CI workflow runs pass 100% | `uv run pre-commit run --all-files`, remote CI green |
+
+### 3. Validation Plan
+
+1. Focused tests: `uv run pytest tests/unit/selfcal tests/unit/test_selfcal_cli.py --cov=nearfield360.selfcal` with branch coverage at or above 85%.
+2. Local CI parity: `uv lock --check`, `uv run pre-commit run --all-files --show-diff-on-failure`, `uv run nearfield360 release audit`, `uv build`, `uv run twine check dist/*`.
+3. Remote CI: all 6 GitHub Actions jobs green on the phase branch Draft PR.
+
+### 4. Exclusions
+
+- Hardware Security Module (HSM) / TPM key storage (uses explicit caller-supplied HMAC key).
+- Joint 4-camera nonlinear bundle adjustment (cross-view module audits consistency; per-camera compensation corrects drift).
+
+### 5. Micro-Task Breakdown
+
+1. [ ] `docs(roadmap): define Phase 54 cross-view consistency and signed override persistence scope`
+2. [ ] `feat(selfcal): implement multi-camera cross-view extrinsic consistency checker`
+3. [ ] `feat(selfcal): add demo four-camera surround rig and cross-view correspondence synthesizer`
+4. [ ] `test(selfcal): verify cross-view consistency detection and post-compensation recovery`
+5. [ ] `feat(selfcal): implement HMAC-SHA256 signed calibration override persistence and rig loader`
+6. [ ] `test(selfcal): verify signed override round-trip, tamper rejection, and rig application`
+7. [ ] `feat(selfcal): export cross-view and persistence API from package init`
+8. [ ] `feat(cli): add nearfield360 selfcal crossview subcommand`
+9. [ ] `feat(cli): add nearfield360 selfcal persist subcommand`
+10. [ ] `feat(cli): extend selfcal audit with cross-view and tamper-detection checks`
+11. [ ] `test(cli): verify selfcal crossview, persist, and 13-check audit`
+12. [ ] `docs(readme): document selfcal crossview and persist workflows`
+13. [ ] `docs(progress): record Phase 54 implementation, Decision Log, and quality gates`
+14. [ ] `docs(roadmap): mark Phase 54 micro-tasks and acceptance criteria completed`

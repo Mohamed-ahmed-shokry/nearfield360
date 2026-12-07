@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -11,7 +12,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from nearfield360.config import SelfCalConfig
 from nearfield360.data.woodscape import CameraId
+from nearfield360.geometry.camera import CalibratedCamera
 from nearfield360.geometry.rig import SurroundRig
+from nearfield360.occupancy.evidence import OccupancyEvidence
 from nearfield360.selfcal.association import PolylineMap
 from nearfield360.selfcal.compensation import (
     CompensationDecision,
@@ -57,6 +60,13 @@ class DriftDiscountPolicy(BaseModel):
         return mapping[status]
 
 
+def apply_drift_discount(evidence: OccupancyEvidence, weight: float) -> OccupancyEvidence:
+    """Scale Bayesian occupancy evidence by a camera's drift discount weight in ``[0, 1]``."""
+    if not math.isfinite(weight) or not 0.0 <= weight <= 1.0:
+        raise ValueError(f"drift discount weight must be in [0.0, 1.0], got {weight}")
+    return evidence.scale(weight)
+
+
 class CameraSelfCalSnapshot(BaseModel):
     """Latest per-camera self-calibration state captured by the surround pipeline stage."""
 
@@ -83,6 +93,9 @@ class PipelineSelfCalReport(BaseModel):
     evidence_weights: dict[str, float]
     compensated_cameras: list[str]
     quarantined_cameras: list[str]
+    closed_loop_feedback: bool = False
+    compensated_camera_frames: int = Field(default=0, ge=0)
+    quarantined_camera_frames: int = Field(default=0, ge=0)
     history_deg: dict[str, list[float]]
     compensation_records: list[CompensationRecord]
 
@@ -112,6 +125,8 @@ class SurroundSelfCalStage:
         self._monitor = DriftMonitor(self.config)
         self._manager: ExtrinsicCompensationManager | None = None
         self._frames_processed = 0
+        self._compensated_camera_frames = 0
+        self._quarantined_camera_frames = 0
         self._latest_estimates: dict[CameraId, CalibrationEstimate] = {}
         self._latest_snapshots: dict[CameraId, CameraSelfCalSnapshot] = {}
 
@@ -119,6 +134,15 @@ class SurroundSelfCalStage:
     def active_rig(self) -> SurroundRig | None:
         """Return the currently active (compensated) SurroundRig, or None before frame 1."""
         return None if self._manager is None else self._manager.active_rig
+
+    def active_camera(self, camera_id: CameraId) -> CalibratedCamera | None:
+        """Return the currently active (compensated) CalibratedCamera, or None if unseen."""
+        if self._manager is None:
+            return None
+        try:
+            return self._manager.active_camera(camera_id)
+        except KeyError:
+            return None
 
     def process_frame(
         self,
@@ -147,6 +171,10 @@ class SurroundSelfCalStage:
             record = self._manager.evaluate_and_apply(report)
             compensated = self._manager.applied_delta(cid) != RotationDelta()
             weight = self.discount_policy.weight_for(report.status, compensated=compensated)
+            if compensated:
+                self._compensated_camera_frames += 1
+            if report.status is DriftStatus.FAULT:
+                self._quarantined_camera_frames += 1
 
             self._latest_estimates[cid] = icp_result.estimate
             self._latest_snapshots[cid] = CameraSelfCalSnapshot(
@@ -169,7 +197,7 @@ class SurroundSelfCalStage:
         snapshot = self._latest_snapshots.get(camera_id)
         return self.discount_policy.nominal_weight if snapshot is None else snapshot.evidence_weight
 
-    def summary(self) -> PipelineSelfCalReport:
+    def summary(self, *, closed_loop_feedback: bool = False) -> PipelineSelfCalReport:
         """Build a JSON-serializable summary of all monitored cameras and compensation events."""
         cameras = {cid.value: snap for cid, snap in self._latest_snapshots.items()}
         evidence_weights = {
@@ -191,6 +219,9 @@ class SurroundSelfCalStage:
             evidence_weights=evidence_weights,
             compensated_cameras=compensated,
             quarantined_cameras=quarantined,
+            closed_loop_feedback=closed_loop_feedback,
+            compensated_camera_frames=self._compensated_camera_frames,
+            quarantined_camera_frames=self._quarantined_camera_frames,
             history_deg=history,
             compensation_records=records,
         )

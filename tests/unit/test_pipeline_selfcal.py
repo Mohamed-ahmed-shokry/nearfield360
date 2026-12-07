@@ -193,6 +193,96 @@ def test_pipeline_run_selfcal_compensates_drifted_front_camera_across_frames(
     assert result.exit_code == 0
     payload = read_json(output)
     assert payload["selfcal"]["frames_processed"] == 3
+    assert payload["selfcal"]["closed_loop_feedback"] is True
+    assert payload["selfcal"]["compensated_camera_frames"] >= 1
     assert "FV" in payload["selfcal"]["compensated_cameras"]
     assert payload["selfcal"]["evidence_weights"]["FV"] == 1.0
     assert payload["selfcal"]["cameras"]["FV"]["icp_converged"] is True
+
+
+def test_pipeline_run_selfcal_actively_discounts_bayesian_occupancy_evidence(
+    tmp_path: Path,
+) -> None:
+    dataset = tmp_path / "discount_dataset"
+    _write_four_camera_frame(dataset, "00001")
+    out_off = tmp_path / "off.json"
+    out_on = tmp_path / "on.json"
+
+    res_off = runner.invoke(
+        app, ["pipeline", "run", "--root", str(dataset), "--output", str(out_off), "--no-selfcal"]
+    )
+    res_on = runner.invoke(
+        app, ["pipeline", "run", "--root", str(dataset), "--output", str(out_on), "--selfcal"]
+    )
+
+    assert res_off.exit_code == 0 and res_on.exit_code == 0
+    p_off = read_json(out_off)
+    p_on = read_json(out_on)
+    # All 4 tiny synthetic cameras are UNOBSERVABLE (weight=0.5), so halving
+    # Bayesian evidence mass strictly increases posterior uncertainty.
+    assert p_on["selfcal"]["closed_loop_feedback"] is True
+    assert p_on["evidence"]["mean_uncertainty"] > p_off["evidence"]["mean_uncertainty"]
+    assert p_on["evidence"]["max_uncertainty"] > p_off["evidence"]["max_uncertainty"]
+
+
+def test_pipeline_run_selfcal_suppresses_tracks_from_fault_quarantined_camera(
+    tmp_path: Path,
+) -> None:
+    dataset = tmp_path / "fault_dataset"
+    _write_four_camera_frame(dataset, "00001")
+    # Clear detections on healthy cameras; place vehicle detection only on faulted FV
+    for cam in ("RV", "MVL", "MVR"):
+        (dataset / f"detection_annotations/00001_{cam}.txt").write_text("", encoding="utf-8")
+
+    front_cam = demo_fisheye_camera(CameraId.FRONT)
+    fault_mask = render_synthetic_semantic_mask(
+        front_cam,
+        demo_parking_aisle_polylines(),
+        RotationDelta.from_degrees(yaw=3.5),
+        line_thickness_px=3,
+        seed=0,
+    )
+    cv2.imwrite(str(dataset / "rgb_images/00001_FV.png"), np.zeros((966, 1280, 3), dtype=np.uint8))
+    cv2.imwrite(str(dataset / "semantic_annotations/gtLabels/00001_FV.png"), fault_mask)
+    (dataset / "calibration_data/00001_FV.json").write_text(
+        json.dumps(
+            {
+                "extrinsic": {
+                    "quaternion": [-0.5, 0.5, -0.5, 0.5],
+                    "translation": [3.6, 0.0, 0.8],
+                },
+                "intrinsic": {
+                    "aspect_ratio": 1.0,
+                    "cx_offset": 0.0,
+                    "cy_offset": 0.0,
+                    "height": 966,
+                    "k1": 420.0,
+                    "k2": 0.0,
+                    "k3": 0.0,
+                    "k4": 0.0,
+                    "model": "radial_poly",
+                    "poly_order": 4,
+                    "width": 1280,
+                },
+                "name": "FV",
+            }
+        ),
+        encoding="utf-8",
+    )
+    (dataset / "detection_annotations/00001_FV.txt").write_text(
+        "vehicles,0,580,550,700,720\n", encoding="utf-8"
+    )
+
+    output = tmp_path / "fault_report.json"
+    result = runner.invoke(
+        app,
+        ["pipeline", "run", "--root", str(dataset), "--output", str(output), "--selfcal"],
+        env={"NEARFIELD360_SELFCAL__ASSOCIATION_GATE_START_M": "2.5"},
+    )
+
+    assert result.exit_code == 0
+    payload = read_json(output)
+    assert "FV" in payload["selfcal"]["quarantined_cameras"]
+    assert payload["selfcal"]["quarantined_camera_frames"] == 1
+    assert payload["selfcal"]["evidence_weights"]["FV"] == 0.0
+    assert payload["summary"]["total_active_tracks"] == 0

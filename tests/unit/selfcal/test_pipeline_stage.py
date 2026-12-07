@@ -10,7 +10,9 @@ import pytest
 
 from nearfield360.config import SelfCalConfig
 from nearfield360.data.woodscape import CameraId
+from nearfield360.geometry.bev import BevGrid
 from nearfield360.geometry.rig import SurroundRig
+from nearfield360.occupancy.evidence import OccupancyEvidence
 from nearfield360.selfcal.compensation import CompensationDecision
 from nearfield360.selfcal.mask_extractor import render_synthetic_semantic_mask
 from nearfield360.selfcal.models import DriftStatus, RotationDelta
@@ -18,6 +20,7 @@ from nearfield360.selfcal.pipeline_stage import (
     DriftDiscountPolicy,
     PipelineSelfCalReport,
     SurroundSelfCalStage,
+    apply_drift_discount,
 )
 from nearfield360.selfcal.scene import (
     demo_fisheye_camera,
@@ -105,4 +108,32 @@ def test_stage_handles_unobservable_and_fault_quarantine() -> None:
     summary = stage.summary()
     assert summary.cameras["FV"].status is DriftStatus.UNOBSERVABLE
     assert summary.quarantined_cameras == ["RV"]
+    assert summary.quarantined_camera_frames == 1
     assert summary.cameras["RV"].last_decision is CompensationDecision.REJECTED_UNTRUSTED_OR_FAULT
+    assert stage.active_camera(CameraId.FRONT) is not None
+    assert stage.active_camera(CameraId.MIRROR_LEFT) is None
+
+
+def test_apply_drift_discount_scales_occupancy_evidence_and_validates_bounds() -> None:
+    grid = BevGrid(x_min=0.0, x_max=2.0, y_min=-1.0, y_max=1.0, resolution=1.0)
+    raw = OccupancyEvidence(
+        grid=grid,
+        free=np.full(grid.shape, 4.0, dtype=np.float64),
+        occupied=np.full(grid.shape, 2.0, dtype=np.float64),
+        observed=np.full(grid.shape, 6, dtype=np.int64),
+    )
+
+    half = apply_drift_discount(raw, 0.5)
+    zero = apply_drift_discount(raw, 0.0)
+
+    np.testing.assert_allclose(half.free, 2.0)
+    np.testing.assert_allclose(half.occupied, 1.0)
+    np.testing.assert_allclose(zero.free, 0.0)
+    np.testing.assert_allclose(zero.occupied, 0.0)
+
+    with pytest.raises(ValueError, match="drift discount weight"):
+        apply_drift_discount(raw, -0.1)
+    with pytest.raises(ValueError, match="drift discount weight"):
+        apply_drift_discount(raw, 1.1)
+    with pytest.raises(ValueError, match="drift discount weight"):
+        apply_drift_discount(raw, float("nan"))
