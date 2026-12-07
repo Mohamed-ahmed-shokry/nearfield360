@@ -16,7 +16,15 @@ from nearfield360.config import SelfCalConfig
 from nearfield360.data.woodscape import CameraId
 from nearfield360.geometry.ground import intersect_ground
 from nearfield360.geometry.rig import SurroundRig
-from nearfield360.selfcal.compensation import ExtrinsicCompensationManager
+from nearfield360.selfcal.compensation import (
+    ExtrinsicCompensationManager,
+    apply_rotation_delta,
+)
+from nearfield360.selfcal.crossview import (
+    check_crossview_consistency,
+    demo_four_camera_rig,
+    synthesize_crossview_correspondences,
+)
 from nearfield360.selfcal.estimator import ExtrinsicSelfCalibrator
 from nearfield360.selfcal.icp import ImageLandmarkCalibrator
 from nearfield360.selfcal.mask_extractor import (
@@ -587,3 +595,76 @@ def selfcal_audit(
     )
     for name, passed in checks:
         console.print(f"  [{'[green]PASS[/green]' if passed else '[red]FAIL[/red]'}] {name}")
+
+
+@selfcal_app.command("crossview")
+def crossview(
+    drift_cam: Annotated[
+        CameraId, typer.Option("--drift-cam", help="Camera to inject synthetic pitch drift into.")
+    ] = CameraId.FRONT,
+    drift_deg: Annotated[
+        float, typer.Option("--drift-deg", help="Injected pitch drift in degrees.")
+    ] = 1.5,
+    threshold: Annotated[
+        float, typer.Option("--threshold", help="Consistency RMS threshold in meters.")
+    ] = 0.15,
+    noise_px: Annotated[
+        float, typer.Option("--noise-px", help="Pixel noise standard deviation.")
+    ] = 0.5,
+    seed: SeedOption = 0,
+    as_json: JsonOption = False,
+    output: OutputOption = None,
+) -> None:
+    """Audit ground-plane cross-view consistency across all 4 adjacent surround pairs."""
+    rig = demo_four_camera_rig()
+    drift = RotationDelta.from_degrees(pitch=drift_deg)
+    correspondences = synthesize_crossview_correspondences(
+        rig,
+        drifted_deltas={drift_cam: drift},
+        pixel_noise_px=noise_px,
+        seed=seed,
+    )
+    before = check_crossview_consistency(rig, correspondences, threshold_m=threshold)
+    compensated_rig = SurroundRig(
+        [apply_rotation_delta(cam, drift) if cam.name == drift_cam else cam for cam in rig]
+    )
+    after = check_crossview_consistency(compensated_rig, correspondences, threshold_m=threshold)
+    payload: dict[str, Any] = {
+        "drift_camera": drift_cam.value,
+        "drift_deg": drift_deg,
+        "threshold_m": threshold,
+        "before": before.model_dump(mode="json"),
+        "after": after.model_dump(mode="json"),
+    }
+    if output is not None:
+        write_json(output, payload, overwrite=True)
+    if as_json:
+        console.print_json(data=payload)
+        return
+    table = Table(
+        title=(
+            f"Cross-View Consistency Audit ({drift_cam.value} pitch={drift_deg:+.2f} deg, "
+            f"threshold={threshold:.2f} m)"
+        )
+    )
+    table.add_column("Pair")
+    table.add_column("Pts", justify="right")
+    table.add_column("Before RMS (m)", justify="right")
+    table.add_column("Before OK")
+    table.add_column("After RMS (m)", justify="right")
+    table.add_column("After OK")
+    for b_pair, a_pair in zip(before.pairs, after.pairs, strict=True):
+        table.add_row(
+            f"{b_pair.camera_a.value}-{b_pair.camera_b.value}",
+            str(b_pair.num_correspondences),
+            f"{b_pair.rms_discrepancy_m:.4f}",
+            "[green]PASS[/green]" if b_pair.consistent else "[red]FAIL[/red]",
+            f"{a_pair.rms_discrepancy_m:.4f}",
+            "[green]PASS[/green]" if a_pair.consistent else "[red]FAIL[/red]",
+        )
+    console.print(table)
+    console.print(
+        f"Overall consistent: before={before.overall_consistent} "
+        f"(worst {before.worst_rms_m:.4f} m) -> after={after.overall_consistent} "
+        f"(worst {after.worst_rms_m:.4f} m)"
+    )
