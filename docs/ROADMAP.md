@@ -2769,17 +2769,17 @@ Phases 49–53 calibrate each camera independently in memory. Phase 54 adds inte
 
 ### 5. Micro-Task Breakdown
 
-1. [ ] `docs(roadmap): define Phase 54 cross-view consistency and signed override persistence scope`
-2. [ ] `feat(selfcal): implement multi-camera cross-view extrinsic consistency checker`
-3. [ ] `feat(selfcal): add demo four-camera surround rig and cross-view correspondence synthesizer`
-4. [ ] `test(selfcal): verify cross-view consistency detection and post-compensation recovery`
-5. [ ] `feat(selfcal): implement HMAC-SHA256 signed calibration override persistence and rig loader`
-6. [ ] `test(selfcal): verify signed override round-trip, tamper rejection, and rig application`
-7. [ ] `feat(selfcal): export cross-view and persistence API from package init`
-8. [ ] `feat(cli): add nearfield360 selfcal crossview subcommand`
-9. [ ] `feat(cli): add nearfield360 selfcal persist subcommand`
-10. [ ] `feat(cli): extend selfcal audit with cross-view and tamper-detection checks`
-11. [ ] `test(cli): verify selfcal crossview, persist, and 13-check audit`
-12. [ ] `docs(readme): document selfcal crossview and persist workflows`
-13. [ ] `docs(progress): record Phase 54 implementation, Decision Log, and quality gates`
-14. [ ] `docs(roadmap): mark Phase 54 micro-tasks and acceptance criteria completed`
+1. [x] `docs(roadmap): define Phase 54 cross-view consistency and signed override persistence scope`
+2. [x] `feat(selfcal): implement multi-camera cross-view extrinsic consistency checker`
+3. [x] `feat(selfcal): add demo four-camera surround rig and cross-view correspondence synthesizer`
+4. [x] `test(selfcal): verify cross-view consistency detection and post-compensation recovery`
+5. [x] `feat(selfcal): implement HMAC-SHA256 signed calibration override persistence and rig loader`
+6. [x] `test(selfcal): verify signed override round-trip, tamper rejection, and rig application`
+7. [x] `feat(selfcal): export cross-view and persistence API from package init`
+8. [x] `feat(cli): add nearfield360 selfcal crossview subcommand`
+9. [x] `feat(cli): add nearfield360 selfcal persist subcommand`
+10. [x] `feat(cli): extend selfcal audit with cross-view and tamper-detection checks`
+11. [x] `test(cli): verify selfcal crossview, persist, and 13-check audit`
+12. [x] `docs(readme): document selfcal crossview and persist workflows`
+13. [x] `docs(progress): record Phase 54 implementation, Decision Log, and quality gates`
+14. [x] `docs(roadmap): mark Phase 54 micro-tasks and acceptance criteria completed`

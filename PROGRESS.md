@@ -4155,3 +4155,53 @@ Phase 53 closes the active perception feedback loop inside `nearfield360 pipelin
 | Full selfcal + pipeline coverage | `uv run pytest tests/unit/selfcal tests/unit/test_selfcal_cli.py tests/unit/test_pipeline_selfcal.py --cov=nearfield360.selfcal` | 106 passed, 98.03% coverage |
 | Existing pipeline CLI regression | `uv run pytest tests/unit/test_pipeline_cli.py` | 16 passed |
 | Release audit, lockfile, pre-commit, packaging | `uv lock --check`, `pre-commit --all-files`, `release audit`, `uv build`, `twine check` | all passed |
+
+## Phase 54: Multi-Camera Cross-View Extrinsic Consistency Checking & Signed Calibration Override Persistence (Roadmap Item 45)
+
+**Status:** Completed
+**Repository Branch:** `phase/crossview-consistency-signed-overrides`
+**Test Suite:** 118 selfcal + CLI + pipeline selfcal tests passed (0 failures)
+**Type Checking:** `mypy --strict` clean (304 source files)
+**Linting & Style:** `ruff check` and `ruff format --check` clean; `pre-commit run --all-files` clean
+**Test Coverage:** 98.28% branch coverage across `nearfield360.selfcal` (`crossview.py` 100%, `persistence.py` 100%)
+**CLI Command Groups:** 41 registered groups (`selfcal crossview`, `selfcal persist`, 13-check `selfcal audit`)
+
+---
+
+### 1. Milestone Objectives & Scope
+
+Phase 54 adds inter-camera geometric consistency verification across overlapping surround fisheye views and tamper-evident calibration persistence across vehicle power cycles:
+
+1. **Multi-Camera Cross-View Extrinsic Consistency (`nearfield360.selfcal.crossview`)**:
+   - Added `CrossViewPairResult` and `CrossViewConsistencyReport` Pydantic models (`extra="forbid"`, `frozen=True`) and `ADJACENT_CAMERA_PAIRS` covering `(FV, MVL)`, `(FV, MVR)`, `(RV, MVL)`, and `(RV, MVR)`.
+   - Implemented `check_crossview_consistency(...)` unprojecting matched pixel pairs onto the ground plane through `SurroundRig` and auditing per-pair RMS/max discrepancy against `threshold_m`.
+   - Added `demo_four_camera_rig()` (4-camera 174° HFOV surround fisheye rig with mutual diagonal ground overlap) and `synthesize_crossview_correspondences(...)`.
+2. **Signed Calibration Override Persistence (`nearfield360.selfcal.persistence`)**:
+   - Implemented `SignedCalibrationOverride` with canonical JSON SHA-256 (`sort_keys=True, separators=(",", ":")`) and HMAC-SHA256 signatures (UN R155 / ISO/SAE 21434 tamper-evidence).
+   - Added `sign_calibration_override`, constant-time `verify_calibration_override`, atomic `save_signed_override`, verifying `load_signed_override`, and `apply_signed_override_to_rig`.
+3. **CLI & Audit Integration (`nearfield360.cli.selfcal`)**:
+   - Added `nearfield360 selfcal crossview` (Rich before/after table + JSON/artifact export) and `nearfield360 selfcal persist` (sign, atomically save, reload & verify).
+   - Extended `nearfield360 selfcal audit` from 11 to 13 compliance checks covering cross-view drift detection/recovery and HMAC tamper rejection.
+
+---
+
+### 2. Key Findings & Autonomous Decision Log
+
+1. **Decision**: Evaluate cross-view consistency by unprojecting matched pixels onto the shared ground plane (`z = 0`) and computing per-pair Euclidean RMS discrepancy rather than running full 4-camera nonlinear bundle adjustment.
+   - *Rationale*: Ground-plane reprojection discrepancy directly reflects downstream BEV occupancy stitching error in meters, runs in milliseconds with zero convergence risk, and cleanly isolates which camera pair drifted (`FV-MVL` and `FV-MVR` fail while `RV-MVL` and `RV-MVR` pass when `FV` drifts by `1.5°`).
+2. **Decision**: Sign canonical JSON (`sort_keys=True, separators=(",", ":")`) with both `payload_sha256` and `hmac_sha256`, verified in constant time via `hmac.compare_digest` before loading or applying to a `SurroundRig`.
+   - *Rationale*: Canonical serialization eliminates key-order or whitespace ambiguity across platforms, while dual digest + HMAC verification guarantees any tampering of deltas, `vehicle_id`, or `created_utc` is rejected before touching vehicle extrinsics.
+3. **Decision**: Use `nearfield360.utils.artifacts.write_json` / `read_json` for signed override persistence.
+   - *Rationale*: Reuses the repository's atomic temp-file + `os.fsync` + link/replace primitive so a power loss mid-write cannot leave a partially written calibration override file on disk.
+
+---
+
+### 3. Verification & Quality Gates
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Cross-view unit tests | `uv run pytest tests/unit/selfcal/test_crossview.py` | 6 passed (100% line & branch coverage) |
+| Signed override persistence tests | `uv run pytest tests/unit/selfcal/test_persistence.py` | 4 passed (100% line & branch coverage) |
+| Self-cal CLI tests (incl. 13-check audit) | `uv run pytest tests/unit/test_selfcal_cli.py` | 16 passed |
+| Full selfcal + pipeline coverage | `uv run pytest tests/unit/selfcal tests/unit/test_selfcal_cli.py tests/unit/test_pipeline_selfcal.py --cov=nearfield360.selfcal` | 118 passed, 98.28% coverage |
+| Release audit, lockfile, pre-commit, packaging | `uv lock --check`, `pre-commit --all-files`, `release audit`, `uv build`, `twine check` | all passed |
