@@ -62,7 +62,13 @@ from nearfield360.perception.inference import (
 from nearfield360.planning.models import ParkingTrajectoryPlan
 from nearfield360.planning.planner import ParkingTrajectoryPlanner
 from nearfield360.planning.viz import render_parking_plan_bev_overlay
-from nearfield360.selfcal import SurroundSelfCalStage, demo_parking_aisle_map
+from nearfield360.selfcal import (
+    SignedCalibrationOverride,
+    SurroundSelfCalStage,
+    demo_parking_aisle_map,
+    load_signed_override,
+    save_signed_override,
+)
 from nearfield360.slots.classifier import SlotOccupancyClassifier
 from nearfield360.slots.corridor import ApproachCorridorEvaluator
 from nearfield360.slots.detector import ParkingSlotDetector
@@ -766,9 +772,29 @@ def run_pipeline(
     occupancy_ms = 0.0
     tracking_ms = 0.0
     selfcal_ms = 0.0
+    loaded_override: SignedCalibrationOverride | None = None
+    if selfcal_override is not None or selfcal_save_override is not None:
+        if not selfcal_key:
+            typer.secho(
+                "SelfCal error: --selfcal-key (or NEARFIELD360_SELFCAL_KEY) is required "
+                "when using --selfcal-override or --selfcal-save-override.",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(code=1)
+        if selfcal_override is not None:
+            try:
+                loaded_override = load_signed_override(selfcal_override, secret_key=selfcal_key)
+            except (ArtifactError, OSError, ValueError) as exc:
+                typer.secho(f"SelfCal override error: {exc}", fg=typer.colors.RED, err=True)
+                raise typer.Exit(code=1) from None
+
     selfcal_stage = (
         SurroundSelfCalStage(
-            demo_parking_aisle_map(), config.selfcal, ground_z=config.geometry.ground_z
+            demo_parking_aisle_map(),
+            config.selfcal,
+            ground_z=config.geometry.ground_z,
+            initial_override=loaded_override,
         )
         if selfcal
         else None
@@ -875,8 +901,31 @@ def run_pipeline(
     timings["tracking_ms"] = tracking_ms
     selfcal_payload: dict[str, Any] | None = None
     if selfcal_stage is not None:
+        if selfcal_crossview and selfcal_stage.active_rig is not None:
+            t_cv = time.perf_counter()
+            selfcal_stage.audit_crossview()
+            selfcal_ms += (time.perf_counter() - t_cv) * 1000.0
+        saved_override_str: str | None = None
+        if selfcal_save_override is not None and selfcal_key is not None:
+            try:
+                exported_override = selfcal_stage.export_signed_override(
+                    secret_key=selfcal_key,
+                    vehicle_id=selfcal_vehicle_id,
+                )
+                save_signed_override(
+                    selfcal_save_override,
+                    exported_override,
+                    overwrite=overwrite,
+                )
+            except (ArtifactError, OSError, ValueError) as exc:
+                typer.secho(f"SelfCal override save error: {exc}", fg=typer.colors.RED, err=True)
+                raise typer.Exit(code=1) from None
+            saved_override_str = str(selfcal_save_override)
         timings["selfcal_ms"] = selfcal_ms
-        selfcal_payload = selfcal_stage.summary(closed_loop_feedback=True).model_dump(mode="json")
+        selfcal_payload = selfcal_stage.summary(
+            closed_loop_feedback=True,
+            override_saved_path=saved_override_str,
+        ).model_dump(mode="json")
 
     if fused is None:
         typer.secho(
@@ -1768,6 +1817,18 @@ def run_pipeline(
             f"{len(selfcal_payload['compensated_cameras'])} compensated, "
             f"{len(selfcal_payload['quarantined_cameras'])} quarantined."
         )
+        if selfcal_payload.get("override_saved_path") is not None:
+            typer.echo(
+                f"Wrote signed calibration override {selfcal_payload['override_saved_path']}"
+            )
+        cv_report = selfcal_payload.get("crossview_report")
+        if cv_report is not None:
+            cv_status = "CONSISTENT" if cv_report["overall_consistent"] else "INCONSISTENT"
+            typer.echo(
+                f"CrossView audit: {cv_status} "
+                f"(worst RMS {cv_report['worst_rms_m']:.4f} m / "
+                f"threshold {cv_report['threshold_m']:.3f} m)."
+            )
         if selfcal_png is not None and selfcal_stage is not None:
             selfcal_stage.render_dashboard(selfcal_png)
     if summary["intrusions_detected"]:
