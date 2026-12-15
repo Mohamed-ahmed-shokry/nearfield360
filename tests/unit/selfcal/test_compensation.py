@@ -140,3 +140,47 @@ def test_manager_rejects_unknown_camera_id() -> None:
         manager.evaluate_and_apply(_report(CameraId.REAR, 1.2, status=DriftStatus.RECALIBRATE))
     with pytest.raises(KeyError, match="RV"):
         manager.rollback(CameraId.REAR)
+
+
+def test_manager_preload_deltas_applies_validates_cap_and_rolls_back() -> None:
+    front_cam = demo_fisheye_camera(CameraId.FRONT)
+    rear_cam = demo_fisheye_camera(CameraId.REAR)
+    manager = ExtrinsicCompensationManager(SurroundRig([front_cam, rear_cam]))
+
+    # Exceeding max_compensation_deg (2.5 deg) must reject atomically with no state mutation
+    with pytest.raises(ValueError, match="exceeds safety cap"):
+        manager.preload_deltas(
+            {
+                CameraId.FRONT: RotationDelta.from_degrees(pitch=1.0),
+                CameraId.REAR: RotationDelta.from_degrees(yaw=2.9),
+            }
+        )
+    assert manager.applied_deltas() == {
+        CameraId.FRONT: RotationDelta(),
+        CameraId.REAR: RotationDelta(),
+    }
+    assert manager.history == ()
+
+    # Valid preload ignores unknown cameras and zero deltas, applies matching non-zero delta
+    delta_fv = RotationDelta.from_degrees(pitch=1.2)
+    records = manager.preload_deltas(
+        {
+            CameraId.FRONT: delta_fv,
+            CameraId.REAR: RotationDelta(),
+            CameraId.MIRROR_LEFT: RotationDelta.from_degrees(yaw=0.5),
+        }
+    )
+    assert len(records) == 1
+    assert records[0].camera_id is CameraId.FRONT
+    assert records[0].decision is CompensationDecision.PRELOADED
+    assert records[0].applied_delta == delta_fv
+    assert manager.applied_deltas()[CameraId.FRONT] == delta_fv
+    assert manager.applied_deltas()[CameraId.REAR] == RotationDelta()
+
+    # Rollback still restores immutable factory extrinsics
+    manager.rollback(CameraId.FRONT, reason="reset preloaded delta")
+    np.testing.assert_allclose(
+        manager.active_camera(CameraId.FRONT).camera_to_vehicle.rotation,
+        front_cam.camera_to_vehicle.rotation,
+        atol=1e-12,
+    )
