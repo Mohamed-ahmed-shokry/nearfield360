@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -21,7 +21,12 @@ from nearfield360.selfcal.compensation import (
     CompensationRecord,
     ExtrinsicCompensationManager,
 )
-from nearfield360.selfcal.crossview import CrossViewConsistencyReport
+from nearfield360.selfcal.crossview import (
+    ADJACENT_CAMERA_PAIRS,
+    CrossViewConsistencyReport,
+    check_crossview_consistency,
+    synthesize_crossview_correspondences,
+)
 from nearfield360.selfcal.icp import ImageLandmarkCalibrator
 from nearfield360.selfcal.mask_extractor import extract_landmark_pixels
 from nearfield360.selfcal.models import CalibrationEstimate, DriftStatus, RotationDelta
@@ -143,6 +148,7 @@ class SurroundSelfCalStage:
         self._quarantined_camera_frames = 0
         self._latest_estimates: dict[CameraId, CalibrationEstimate] = {}
         self._latest_snapshots: dict[CameraId, CameraSelfCalSnapshot] = {}
+        self._last_crossview_report: CrossViewConsistencyReport | None = None
 
     @property
     def active_rig(self) -> SurroundRig | None:
@@ -246,6 +252,58 @@ class SurroundSelfCalStage:
             created_utc=created_utc,
         )
 
+    def audit_crossview(
+        self,
+        pair_correspondences: Mapping[
+            tuple[CameraId, CameraId],
+            Sequence[tuple[tuple[float, float], tuple[float, float]]],
+        ]
+        | None = None,
+        *,
+        threshold_m: float | None = None,
+    ) -> CrossViewConsistencyReport:
+        """Audit ground-plane consistency across overlapping cameras on the active rig.
+
+        When ``pair_correspondences`` is omitted, synthesizes diagonal overlap
+        correspondences on the factory rig perturbed by each camera's latest
+        estimated drift so uncompensated drift is surfaced while applied
+        compensation restores cross-view consistency.
+        """
+        if self._manager is None or self._factory_rig is None:
+            raise RuntimeError("audit_crossview requires at least one processed surround frame")
+        rig = self._manager.active_rig
+        if pair_correspondences is None:
+            present = {cam.name for cam in rig}
+            estimated_deltas = {
+                cid: est.delta
+                for cid, est in self._latest_estimates.items()
+                if est.converged and est.observable
+            }
+            if all(cid in present for pair in ADJACENT_CAMERA_PAIRS for cid in pair):
+                corrs: Mapping[
+                    tuple[CameraId, CameraId],
+                    Sequence[tuple[tuple[float, float], tuple[float, float]]],
+                ] = synthesize_crossview_correspondences(
+                    self._factory_rig,
+                    drifted_deltas=estimated_deltas,
+                    pixel_noise_px=0.0,
+                    ground_z=self.ground_z,
+                    seed=0,
+                )
+            else:
+                corrs = {}
+        else:
+            corrs = pair_correspondences
+
+        report = check_crossview_consistency(
+            rig,
+            corrs,
+            threshold_m=self.config.crossview_threshold_m if threshold_m is None else threshold_m,
+            ground_z=self.ground_z,
+        )
+        self._last_crossview_report = report
+        return report
+
     def summary(
         self,
         *,
@@ -282,6 +340,7 @@ class SurroundSelfCalStage:
             ),
             override_applied_cameras=list(self._override_applied_cameras),
             override_saved_path=override_saved_path,
+            crossview_report=self._last_crossview_report,
             history_deg=history,
             compensation_records=records,
         )
