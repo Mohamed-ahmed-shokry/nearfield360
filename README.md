@@ -1721,10 +1721,12 @@ uv run nearfield360 selfcal compensate --camera FV --pitch 1.4 --frames 6 --roll
 uv run nearfield360 selfcal compensate --json --output outputs/selfcal_compensate.json
 ```
 
-Run closed-loop online self-calibration inside the four-camera surround pipeline — actively feeding compensated extrinsics into BEV occupancy & obstacle footprinting, scaling Bayesian occupancy evidence by drift status, suppressing detections from `FAULT`-quarantined cameras, and optionally exporting the HUD:
+Run closed-loop online self-calibration inside the four-camera surround pipeline — actively feeding compensated extrinsics into BEV occupancy & obstacle footprinting, scaling Bayesian occupancy evidence by drift status, suppressing detections from `FAULT`-quarantined cameras, auditing multi-camera cross-view consistency, and persisting/reloading HMAC-SHA256 signed calibration overrides across power cycles:
 
 ```powershell
-uv run nearfield360 pipeline run --root D:\datasets\woodscape --samples 3 --selfcal --selfcal-png outputs/pipeline_selfcal_hud.png
+$env:NEARFIELD360_SELFCAL_KEY = "<your-hmac-key>"
+uv run nearfield360 pipeline run --root D:\datasets\woodscape --samples 3 --selfcal --selfcal-crossview --selfcal-save-override outputs/selfcal_override.json --selfcal-png outputs/pipeline_selfcal_hud.png
+uv run nearfield360 pipeline run --root D:\datasets\woodscape --samples 1 --selfcal-override outputs/selfcal_override.json
 ```
 
 Audit multi-camera cross-view ground-plane consistency across all four overlapping surround camera pairs (`FV-MVL`, `FV-MVR`, `RV-MVL`, `RV-MVR`) before and after drift compensation:
@@ -1741,7 +1743,7 @@ uv run nearfield360 selfcal persist --vehicle-id AVP-VEH-001 --camera FV --pitch
 uv run nearfield360 selfcal persist --vehicle-id AVP-VEH-001 --camera FV --pitch 1.2 --output outputs/selfcal_override.json --json
 ```
 
-Audit the subsystem (13 checks), including end-to-end accuracy checks on 20% outlier landmarks, pixel-space ICP, semantic-mask ICP, atomic compensation with rollback, multi-camera cross-view consistency, and HMAC tamper rejection:
+Audit the subsystem (15 checks), including end-to-end accuracy checks on 20% outlier landmarks, pixel-space ICP, semantic-mask ICP, atomic compensation with rollback, multi-camera cross-view consistency, HMAC tamper rejection, and `SurroundSelfCalStage` override warm-start & cross-view verification:
 
 ```powershell
 uv run nearfield360 selfcal audit

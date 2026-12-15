@@ -822,6 +822,8 @@ class SelfCalConfig(BaseModel):
     max_extracted_pixels: int = Field(default=400, ge=16, le=20000)
     max_compensation_deg: float = Field(default=2.5, gt=0.0, le=45.0, allow_inf_nan=False)
     min_updates_to_apply: int = Field(default=3, ge=1, le=100)
+    crossview_threshold_m: float = Field(default=0.15, gt=0.0, le=2.0, allow_inf_nan=False)
+    default_vehicle_id: str = Field(default="VEH-NEARFIELD360", min_length=1)
 
     @model_validator(mode="after")
     def _gates_ordered(self) -> SelfCalConfig:

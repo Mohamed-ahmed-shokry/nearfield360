@@ -4205,3 +4205,55 @@ Phase 54 adds inter-camera geometric consistency verification across overlapping
 | Self-cal CLI tests (incl. 13-check audit) | `uv run pytest tests/unit/test_selfcal_cli.py` | 16 passed |
 | Full selfcal + pipeline coverage | `uv run pytest tests/unit/selfcal tests/unit/test_selfcal_cli.py tests/unit/test_pipeline_selfcal.py --cov=nearfield360.selfcal` | 118 passed, 98.28% coverage |
 | Release audit, lockfile, pre-commit, packaging | `uv lock --check`, `pre-commit --all-files`, `release audit`, `uv build`, `twine check` | all passed |
+
+## Phase 55: End-to-End Surround Pipeline Integration for Signed Calibration Override Persistence & Cross-View Extrinsic Consistency Auditing (Roadmap Item 46)
+
+**Status:** Completed
+**Repository Branch:** `phase/pipeline-selfcal-persistence-crossview`
+**Test Suite:** 300 focused config + selfcal + CLI + pipeline tests passed (0 failures)
+**Type Checking:** `mypy --strict` clean (304 source files)
+**Linting & Style:** `ruff check` and `ruff format --check` clean; `pre-commit run --all-files` clean
+**Test Coverage:** 98.64% branch coverage across `nearfield360.selfcal` (`compensation.py` 100%, `crossview.py` 100%, `persistence.py` 100%, `pipeline_stage.py` 99%)
+**CLI Command Groups:** 41 registered groups (`pipeline run --selfcal-override / --selfcal-save-override / --selfcal-crossview`, 15-check `selfcal audit`)
+
+---
+
+### 1. Milestone Objectives & Scope
+
+Phase 55 integrates Phase 54's HMAC-SHA256 signed calibration override persistence and multi-camera cross-view extrinsic consistency auditing directly into the live closed-loop surround perception pipeline:
+
+1. **Configuration (`nearfield360.config.SelfCalConfig`, `configs/default.yaml`)**:
+   - Added `crossview_threshold_m` (default `0.15 m`, range `(0.0, 2.0]`) and `default_vehicle_id` (default `"VEH-NEARFIELD360"`).
+2. **Preload & Snapshot Support (`nearfield360.selfcal.compensation`)**:
+   - Added `CompensationDecision.PRELOADED` and `ExtrinsicCompensationManager.applied_deltas()`.
+   - Implemented atomic `ExtrinsicCompensationManager.preload_deltas(...)` enforcing `config.max_compensation_deg` before mutating active cameras while keeping immutable factory extrinsics intact for rollback.
+3. **Pipeline Stage Warm-Start, Export & Cross-View Audit (`nearfield360.selfcal.pipeline_stage`)**:
+   - Extended `SurroundSelfCalStage` with optional `initial_override: SignedCalibrationOverride | None = None` to warm-start active extrinsics before frame 1.
+   - Added `export_signed_override(...)` to sign currently active non-zero compensation deltas with HMAC-SHA256.
+   - Added `audit_crossview(...)` to audit overlapping camera ground-plane consistency against the active rig.
+   - Extended `PipelineSelfCalReport` with backwards-compatible fields (`override_loaded`, `override_vehicle_id`, `override_applied_cameras`, `override_saved_path`, `crossview_report`).
+4. **Pipeline CLI & Compliance Audit (`nearfield360.cli.pipeline`, `nearfield360.cli.selfcal`)**:
+   - Added `--selfcal-override`, `--selfcal-save-override`, `--selfcal-key` (`NEARFIELD360_SELFCAL_KEY`), `--selfcal-vehicle-id`, and `--selfcal-crossview/--no-selfcal-crossview` to `nearfield360 pipeline run`, with fail-closed HMAC verification and zero secret leakage.
+   - Extended `nearfield360 selfcal audit` from 13 to 15 checks covering `SurroundSelfCalStage` override warm-start/export and cross-view consistency.
+
+---
+
+### 2. Key Findings & Autonomous Decision Log
+
+1. **Decision**: Auto-enable `selfcal = True` when `--selfcal-override`, `--selfcal-save-override`, or `--selfcal-crossview` is passed to `nearfield360 pipeline run`.
+   - *Rationale*: Mirrors the existing `pipeline run` ergonomics (`--mission` auto-enables `--simulate-control`, `--plan-parking`, and `--slots`) and avoids silent no-ops when a user passes self-calibration persistence flags.
+2. **Decision**: Validate every delta in `ExtrinsicCompensationManager.preload_deltas` against `config.max_compensation_deg` before mutating any camera state.
+   - *Rationale*: Defense-in-depth—even a validly signed override cannot bypass the safety cap or leave a half-applied surround rig; factory rollback remains guaranteed.
+3. **Decision**: Require explicit `--selfcal-key` or `NEARFIELD360_SELFCAL_KEY` (fail closed with exit code 1 when missing or when signature verification fails) and never echo or serialize the key in console or JSON outputs.
+   - *Rationale*: Enforces UN R155 / ISO/SAE 21434 tamper-resistance with zero hardcoded fallback secrets in the live pipeline runner.
+
+---
+
+### 3. Verification & Quality Gates
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Focused config, selfcal, CLI & pipeline suite | `uv run pytest tests/unit/test_config.py tests/unit/selfcal tests/unit/test_selfcal_cli.py tests/unit/test_pipeline_selfcal.py tests/unit/test_pipeline_cli.py --cov=nearfield360.selfcal` | 300 passed, 98.64% branch coverage |
+| Self-cal compliance audit | `uv run nearfield360 selfcal audit` | 15/15 checks COMPLIANT |
+| Release audit | `uv run nearfield360 release audit` | passed (41 CLI groups) |
+| Local CI parity (lock, pre-commit, build, twine) | `uv lock --check`, `uv run pre-commit run --all-files --show-diff-on-failure`, `uv build`, `uv run twine check dist/*` | verified in Stage D |

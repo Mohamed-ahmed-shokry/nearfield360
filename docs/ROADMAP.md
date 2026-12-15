@@ -2783,3 +2783,67 @@ Phases 49–53 calibrate each camera independently in memory. Phase 54 adds inte
 12. [x] `docs(readme): document selfcal crossview and persist workflows`
 13. [x] `docs(progress): record Phase 54 implementation, Decision Log, and quality gates`
 14. [x] `docs(roadmap): mark Phase 54 micro-tasks and acceptance criteria completed`
+
+## Phase 55: End-to-End Surround Pipeline Integration for Signed Calibration Override Persistence & Cross-View Extrinsic Consistency Auditing (Roadmap Item 46)
+
+### 1. Objective & Scope
+
+Phase 54 introduced multi-camera cross-view extrinsic consistency auditing and HMAC-SHA256 signed calibration override persistence as standalone `selfcal` subcommands. Phase 55 integrates both capabilities directly into the live closed-loop surround perception pipeline (`SurroundSelfCalStage` and `nearfield360 pipeline run --selfcal`) so calibrated extrinsics persist safely across vehicle power cycles and overlapping surround views are audited end to end:
+
+- **Configuration (`nearfield360.config.SelfCalConfig`, `configs/default.yaml`)**:
+  - Add `crossview_threshold_m` (default `0.15 m`) and `default_vehicle_id` (default `"VEH-NEARFIELD360"`).
+- **Preload & Snapshot Support (`nearfield360.selfcal.compensation`)**:
+  - Add `CompensationDecision.PRELOADED`.
+  - Add `ExtrinsicCompensationManager.applied_deltas()` and `preload_deltas(...)` with `max_compensation_deg` safety-cap enforcement and immutable factory-rig preservation for rollback.
+- **Pipeline Stage Persistence & Cross-View Audit (`nearfield360.selfcal.pipeline_stage`)**:
+  - Accept optional `initial_override: SignedCalibrationOverride | None = None` in `SurroundSelfCalStage` to warm-start active extrinsics on frame 1.
+  - Add `SurroundSelfCalStage.export_signed_override(...)` to sign currently active deltas with HMAC-SHA256.
+  - Add `SurroundSelfCalStage.audit_crossview(...)` to run multi-camera ground-plane consistency checks against the active rig.
+  - Extend `PipelineSelfCalReport` with backwards-compatible override and cross-view telemetry fields (`override_loaded`, `override_vehicle_id`, `override_applied_cameras`, `override_saved_path`, `crossview_report`).
+- **Pipeline CLI & Compliance Audit (`nearfield360.cli.pipeline`, `nearfield360.cli.selfcal`)**:
+  - Add `--selfcal-override`, `--selfcal-save-override`, `--selfcal-key` (`NEARFIELD360_SELFCAL_KEY`), `--selfcal-vehicle-id`, and `--selfcal-crossview/--no-selfcal-crossview` to `nearfield360 pipeline run`, with fail-closed HMAC verification.
+  - Extend `nearfield360 selfcal audit` from 13 to 15 checks covering stage override preload/export and stage cross-view auditing.
+
+### 2. Acceptance Criteria
+
+| ID | Criterion | Verification Method |
+|---|---|---|
+| AC-1 | `SelfCalConfig` validates `crossview_threshold_m` and `default_vehicle_id` and matches `configs/default.yaml` | `uv run pytest tests/unit/test_config.py` |
+| AC-2 | `ExtrinsicCompensationManager.preload_deltas` enforces `max_compensation_deg`, records `PRELOADED`, exposes `applied_deltas()`, and preserves factory rollback | `uv run pytest tests/unit/selfcal/test_compensation.py` |
+| AC-3 | `SurroundSelfCalStage` warm-starts from a verified `SignedCalibrationOverride`, exports re-signed active deltas, and runs `audit_crossview` | `uv run pytest tests/unit/selfcal/test_pipeline_stage.py` |
+| AC-4 | `nearfield360 pipeline run` round-trips `--selfcal-save-override` -> `--selfcal-override`, embeds `--selfcal-crossview` report, and fails closed on tampered signatures or missing keys | `uv run pytest tests/unit/test_pipeline_selfcal.py` |
+| AC-5 | `nearfield360 selfcal audit` passes 15/15 compliance checks including stage override and cross-view checks | `uv run pytest tests/unit/test_selfcal_cli.py` |
+| AC-6 | All local CI-parity checks and remote CI workflow runs pass 100% | `uv run pre-commit run --all-files`, `uv run pytest`, remote CI green |
+
+### 3. Validation Plan
+
+1. Focused tests: `uv run pytest tests/unit/test_config.py tests/unit/selfcal tests/unit/test_selfcal_cli.py tests/unit/test_pipeline_selfcal.py --cov=nearfield360.selfcal`.
+2. Local CI parity: `uv lock --check`, `uv run pre-commit run --all-files --show-diff-on-failure`, `uv run nearfield360 release audit`, `uv build`, `uv run twine check dist/*`.
+3. Remote CI: all 6 GitHub Actions jobs green on the phase branch Draft PR.
+
+### 4. Exclusions
+
+- Hardware Security Module (HSM) / TPM key storage or automated key rotation.
+- Automatic online rollback triggered solely by cross-view audit without per-camera landmark confirmation.
+
+### 5. Micro-Task Breakdown
+
+1. [x] `docs(roadmap): define Phase 55 pipeline override persistence and cross-view audit scope`
+2. [x] `feat(config): add crossview_threshold_m and default_vehicle_id to SelfCalConfig`
+3. [x] `chore(config): add crossview_threshold_m and default_vehicle_id to configs/default.yaml`
+4. [x] `test(config): verify SelfCalConfig crossview_threshold_m and default_vehicle_id validation`
+5. [x] `feat(selfcal): add CompensationDecision.PRELOADED and applied_deltas snapshot helper`
+6. [x] `feat(selfcal): implement ExtrinsicCompensationManager.preload_deltas with safety-cap check`
+7. [x] `test(selfcal): verify preload_deltas, applied_deltas, safety-cap rejection, and rollback`
+8. [x] `feat(selfcal): extend PipelineSelfCalReport with override and cross-view telemetry fields`
+9. [x] `feat(selfcal): support initial_override warm-start in SurroundSelfCalStage`
+10. [x] `feat(selfcal): add export_signed_override to SurroundSelfCalStage`
+11. [x] `feat(selfcal): add audit_crossview to SurroundSelfCalStage`
+12. [x] `test(selfcal): verify SurroundSelfCalStage override preload, export, and cross-view audit`
+13. [x] `feat(pipeline): add selfcal override, key, vehicle-id, and crossview CLI options`
+14. [x] `feat(pipeline): wire fail-closed override preload, save-override, and cross-view audit`
+15. [x] `test(pipeline): verify signed override round-trip, tamper fail-closed, and crossview report`
+16. [x] `feat(cli): extend selfcal audit to 15 checks with stage override and cross-view verification`
+17. [x] `docs(readme): document pipeline run selfcal override persistence and cross-view flags`
+18. [x] `docs(progress): record Phase 55 implementation, Decision Log, and quality gates`
+19. [x] `docs(roadmap): mark Phase 55 micro-tasks and acceptance criteria completed`

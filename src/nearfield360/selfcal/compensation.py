@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -22,6 +23,7 @@ class CompensationDecision(StrEnum):
     REJECTED_EXCEEDS_SAFETY_CAP = "REJECTED_EXCEEDS_SAFETY_CAP"
     REJECTED_UNTRUSTED_OR_FAULT = "REJECTED_UNTRUSTED_OR_FAULT"
     APPLIED = "APPLIED"
+    PRELOADED = "PRELOADED"
     ROLLED_BACK = "ROLLED_BACK"
 
 
@@ -97,6 +99,10 @@ class ExtrinsicCompensationManager:
         if camera_id not in self._applied_deltas:
             raise KeyError(f"camera {camera_id.value} is not present in the rig")
         return self._applied_deltas[camera_id]
+
+    def applied_deltas(self) -> dict[CameraId, RotationDelta]:
+        """Return a shallow copy of all currently applied per-camera rotation deltas."""
+        return dict(self._applied_deltas)
 
     def evaluate_and_apply(self, report: DriftReport) -> CompensationRecord:
         """Gate ``report`` against safety limits and atomically update the active rig if valid."""
@@ -175,6 +181,46 @@ class ExtrinsicCompensationManager:
         )
         self._history.append(record)
         return record
+
+    def preload_deltas(
+        self,
+        deltas: Mapping[CameraId, RotationDelta],
+        *,
+        reason: str = "preloaded verified signed calibration override",
+    ) -> list[CompensationRecord]:
+        """Atomically preload verified per-camera deltas against factory calibration.
+
+        Validates every matching delta against ``config.max_compensation_deg`` before
+        mutating active cameras so rollback to immutable factory extrinsics remains intact.
+        """
+        validated: list[tuple[CameraId, RotationDelta, float]] = []
+        for cid, delta in deltas.items():
+            if cid not in self._factory_cameras or delta == RotationDelta():
+                continue
+            magnitude = delta.magnitude_deg
+            if magnitude > self.config.max_compensation_deg:
+                raise ValueError(
+                    f"preloaded delta for {cid.value} ({magnitude:.3f} deg) exceeds safety cap "
+                    f"{self.config.max_compensation_deg:.3f} deg"
+                )
+            validated.append((cid, delta, magnitude))
+
+        records: list[CompensationRecord] = []
+        for cid, delta, magnitude in validated:
+            previous = self._applied_deltas[cid]
+            self._active_cameras[cid] = apply_rotation_delta(self._factory_cameras[cid], delta)
+            self._applied_deltas[cid] = delta
+            record = CompensationRecord(
+                camera_id=cid,
+                decision=CompensationDecision.PRELOADED,
+                applied_delta=delta,
+                previous_delta=previous,
+                magnitude_deg=magnitude,
+                reason=reason,
+            )
+            self._history.append(record)
+            records.append(record)
+        return records
 
     def rollback(
         self, camera_id: CameraId, *, reason: str = "factory rollback"
