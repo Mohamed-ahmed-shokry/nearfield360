@@ -676,9 +676,50 @@ def run_pipeline(
             help="Optional PNG path for the 1280x720 self-calibration HUD dashboard.",
         ),
     ] = None,
+    selfcal_override: Annotated[
+        Path | None,
+        typer.Option(
+            "--selfcal-override",
+            resolve_path=True,
+            help="Optional signed calibration override JSON to verify and preload before frame 1.",
+        ),
+    ] = None,
+    selfcal_save_override: Annotated[
+        Path | None,
+        typer.Option(
+            "--selfcal-save-override",
+            resolve_path=True,
+            help="Optional output path to persist active compensated deltas as a signed override.",
+        ),
+    ] = None,
+    selfcal_key: Annotated[
+        str | None,
+        typer.Option(
+            "--selfcal-key",
+            envvar="NEARFIELD360_SELFCAL_KEY",
+            help="HMAC-SHA256 secret key for verifying/signing calibration overrides.",
+        ),
+    ] = None,
+    selfcal_vehicle_id: Annotated[
+        str | None,
+        typer.Option(
+            "--selfcal-vehicle-id",
+            help="Vehicle identifier embedded in persisted signed calibration overrides.",
+        ),
+    ] = None,
+    selfcal_crossview: Annotated[
+        bool,
+        typer.Option(
+            "--selfcal-crossview/--no-selfcal-crossview",
+            help="Run multi-camera cross-view extrinsic consistency audit on the active rig.",
+        ),
+    ] = False,
 ) -> None:
     """Run health, occupancy fusion, tracking, and risk over complete four-camera frames."""
     config = get_state(context).config
+
+    if selfcal_override is not None or selfcal_save_override is not None or selfcal_crossview:
+        selfcal = True
 
     if mission:
         simulate_control = True
@@ -1529,6 +1570,9 @@ def run_pipeline(
         samples_payload["plan_parking"] = True
     if simulate_control:
         samples_payload["simulate_control"] = True
+    if selfcal_override is not None or selfcal_save_override is not None or selfcal_crossview:
+        selfcal = True
+
     if mission:
         samples_payload["mission"] = True
     if map_file is not None or target_slot is not None:
