@@ -22,6 +22,7 @@ class CompensationDecision(StrEnum):
     REJECTED_EXCEEDS_SAFETY_CAP = "REJECTED_EXCEEDS_SAFETY_CAP"
     REJECTED_UNTRUSTED_OR_FAULT = "REJECTED_UNTRUSTED_OR_FAULT"
     APPLIED = "APPLIED"
+    PRELOADED = "PRELOADED"
     ROLLED_BACK = "ROLLED_BACK"
 
 
@@ -97,6 +98,10 @@ class ExtrinsicCompensationManager:
         if camera_id not in self._applied_deltas:
             raise KeyError(f"camera {camera_id.value} is not present in the rig")
         return self._applied_deltas[camera_id]
+
+    def applied_deltas(self) -> dict[CameraId, RotationDelta]:
+        """Return a shallow copy of all currently applied per-camera rotation deltas."""
+        return dict(self._applied_deltas)
 
     def evaluate_and_apply(self, report: DriftReport) -> CompensationRecord:
         """Gate ``report`` against safety limits and atomically update the active rig if valid."""
