@@ -21,6 +21,7 @@ from nearfield360.selfcal.compensation import (
     CompensationRecord,
     ExtrinsicCompensationManager,
 )
+from nearfield360.selfcal.crossview import CrossViewConsistencyReport
 from nearfield360.selfcal.icp import ImageLandmarkCalibrator
 from nearfield360.selfcal.mask_extractor import extract_landmark_pixels
 from nearfield360.selfcal.models import CalibrationEstimate, DriftStatus, RotationDelta
@@ -96,6 +97,11 @@ class PipelineSelfCalReport(BaseModel):
     closed_loop_feedback: bool = False
     compensated_camera_frames: int = Field(default=0, ge=0)
     quarantined_camera_frames: int = Field(default=0, ge=0)
+    override_loaded: bool = False
+    override_vehicle_id: str | None = None
+    override_applied_cameras: list[str] = Field(default_factory=list)
+    override_saved_path: str | None = None
+    crossview_report: CrossViewConsistencyReport | None = None
     history_deg: dict[str, list[float]]
     compensation_records: list[CompensationRecord]
 
