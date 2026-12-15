@@ -1763,3 +1763,18 @@ def test_selfcal_mask_and_compensation_defaults_and_bounds() -> None:
         SelfCalConfig(max_extracted_pixels=8)
     with pytest.raises(ValidationError):
         SelfCalConfig(min_updates_to_apply=0)
+
+
+def test_selfcal_crossview_and_vehicle_id_defaults_and_bounds() -> None:
+    from nearfield360.config import SelfCalConfig
+
+    cfg = load_config().selfcal
+    assert cfg.crossview_threshold_m == 0.15
+    assert cfg.default_vehicle_id == "VEH-NEARFIELD360"
+
+    with pytest.raises(ValidationError):
+        SelfCalConfig(crossview_threshold_m=0.0)
+    with pytest.raises(ValidationError):
+        SelfCalConfig(crossview_threshold_m=2.5)
+    with pytest.raises(ValidationError):
+        SelfCalConfig(default_vehicle_id="")
