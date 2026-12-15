@@ -26,6 +26,7 @@ from nearfield360.selfcal.icp import ImageLandmarkCalibrator
 from nearfield360.selfcal.mask_extractor import extract_landmark_pixels
 from nearfield360.selfcal.models import CalibrationEstimate, DriftStatus, RotationDelta
 from nearfield360.selfcal.monitor import DriftMonitor
+from nearfield360.selfcal.persistence import SignedCalibrationOverride
 from nearfield360.selfcal.viz import render_selfcal_dashboard
 
 
@@ -122,14 +123,18 @@ class SurroundSelfCalStage:
         *,
         discount_policy: DriftDiscountPolicy | None = None,
         ground_z: float = 0.0,
+        initial_override: SignedCalibrationOverride | None = None,
     ) -> None:
         self.polyline_map = polyline_map
         self.config = config or SelfCalConfig()
         self.discount_policy = discount_policy or DriftDiscountPolicy()
         self.ground_z = ground_z
+        self._initial_override = initial_override
         self._calibrator = ImageLandmarkCalibrator(self.config, ground_z=ground_z)
         self._monitor = DriftMonitor(self.config)
+        self._factory_rig: SurroundRig | None = None
         self._manager: ExtrinsicCompensationManager | None = None
+        self._override_applied_cameras: list[str] = []
         self._frames_processed = 0
         self._compensated_camera_frames = 0
         self._quarantined_camera_frames = 0
@@ -157,7 +162,20 @@ class SurroundSelfCalStage:
     ) -> dict[CameraId, float]:
         """Process one synchronized surround frame and return per-camera evidence weights."""
         if self._manager is None:
+            self._factory_rig = rig
             self._manager = ExtrinsicCompensationManager(rig, self.config)
+            if self._initial_override is not None:
+                parsed: dict[CameraId, RotationDelta] = {
+                    CameraId(cam_key): delta
+                    for cam_key, delta in self._initial_override.deltas.items()
+                }
+                preloaded = self._manager.preload_deltas(
+                    parsed,
+                    reason=(
+                        f"preloaded signed override for vehicle {self._initial_override.vehicle_id}"
+                    ),
+                )
+                self._override_applied_cameras = sorted(rec.camera_id.value for rec in preloaded)
 
         weights: dict[CameraId, float] = {}
         for factory_cam in rig:
@@ -203,7 +221,12 @@ class SurroundSelfCalStage:
         snapshot = self._latest_snapshots.get(camera_id)
         return self.discount_policy.nominal_weight if snapshot is None else snapshot.evidence_weight
 
-    def summary(self, *, closed_loop_feedback: bool = False) -> PipelineSelfCalReport:
+    def summary(
+        self,
+        *,
+        closed_loop_feedback: bool = False,
+        override_saved_path: str | None = None,
+    ) -> PipelineSelfCalReport:
         """Build a JSON-serializable summary of all monitored cameras and compensation events."""
         cameras = {cid.value: snap for cid, snap in self._latest_snapshots.items()}
         evidence_weights = {
@@ -228,6 +251,12 @@ class SurroundSelfCalStage:
             closed_loop_feedback=closed_loop_feedback,
             compensated_camera_frames=self._compensated_camera_frames,
             quarantined_camera_frames=self._quarantined_camera_frames,
+            override_loaded=self._initial_override is not None,
+            override_vehicle_id=(
+                None if self._initial_override is None else self._initial_override.vehicle_id
+            ),
+            override_applied_cameras=list(self._override_applied_cameras),
+            override_saved_path=override_saved_path,
             history_deg=history,
             compensation_records=records,
         )
