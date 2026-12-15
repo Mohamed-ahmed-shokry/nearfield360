@@ -2828,23 +2828,22 @@ Phase 54 introduced multi-camera cross-view extrinsic consistency auditing and H
 
 ### 5. Micro-Task Breakdown
 
-1. [ ] `docs(roadmap): define Phase 55 pipeline override persistence and cross-view audit scope`
-2. [ ] `feat(config): add crossview_threshold_m and default_vehicle_id to SelfCalConfig`
-3. [ ] `chore(config): add crossview_threshold_m and default_vehicle_id to configs/default.yaml`
-4. [ ] `test(config): verify SelfCalConfig crossview_threshold_m and default_vehicle_id validation`
-5. [ ] `feat(selfcal): add CompensationDecision.PRELOADED and applied_deltas snapshot helper`
-6. [ ] `feat(selfcal): implement ExtrinsicCompensationManager.preload_deltas with safety-cap check`
-7. [ ] `test(selfcal): verify preload_deltas, applied_deltas, safety-cap rejection, and rollback`
-8. [ ] `feat(selfcal): extend PipelineSelfCalReport with override and cross-view telemetry fields`
-9. [ ] `feat(selfcal): support initial_override warm-start in SurroundSelfCalStage`
-10. [ ] `feat(selfcal): add export_signed_override to SurroundSelfCalStage`
-11. [ ] `feat(selfcal): add audit_crossview to SurroundSelfCalStage`
-12. [ ] `test(selfcal): verify SurroundSelfCalStage override preload, export, and cross-view audit`
-13. [ ] `feat(pipeline): add selfcal override, key, vehicle-id, and crossview CLI options`
-14. [ ] `feat(pipeline): wire fail-closed override preload, save-override, and cross-view audit`
-15. [ ] `test(pipeline): verify signed override round-trip, tamper fail-closed, and crossview report`
-16. [ ] `feat(cli): extend selfcal audit to 15 checks with stage override and cross-view checks`
-17. [ ] `test(cli): update selfcal CLI tests for 15-check audit`
-18. [ ] `docs(readme): document pipeline run selfcal override persistence and cross-view flags`
-19. [ ] `docs(progress): record Phase 55 implementation, Decision Log, and quality gates`
-20. [ ] `docs(roadmap): mark Phase 55 micro-tasks and acceptance criteria completed`
+1. [x] `docs(roadmap): define Phase 55 pipeline override persistence and cross-view audit scope`
+2. [x] `feat(config): add crossview_threshold_m and default_vehicle_id to SelfCalConfig`
+3. [x] `chore(config): add crossview_threshold_m and default_vehicle_id to configs/default.yaml`
+4. [x] `test(config): verify SelfCalConfig crossview_threshold_m and default_vehicle_id validation`
+5. [x] `feat(selfcal): add CompensationDecision.PRELOADED and applied_deltas snapshot helper`
+6. [x] `feat(selfcal): implement ExtrinsicCompensationManager.preload_deltas with safety-cap check`
+7. [x] `test(selfcal): verify preload_deltas, applied_deltas, safety-cap rejection, and rollback`
+8. [x] `feat(selfcal): extend PipelineSelfCalReport with override and cross-view telemetry fields`
+9. [x] `feat(selfcal): support initial_override warm-start in SurroundSelfCalStage`
+10. [x] `feat(selfcal): add export_signed_override to SurroundSelfCalStage`
+11. [x] `feat(selfcal): add audit_crossview to SurroundSelfCalStage`
+12. [x] `test(selfcal): verify SurroundSelfCalStage override preload, export, and cross-view audit`
+13. [x] `feat(pipeline): add selfcal override, key, vehicle-id, and crossview CLI options`
+14. [x] `feat(pipeline): wire fail-closed override preload, save-override, and cross-view audit`
+15. [x] `test(pipeline): verify signed override round-trip, tamper fail-closed, and crossview report`
+16. [x] `feat(cli): extend selfcal audit to 15 checks with stage override and cross-view verification`
+17. [x] `docs(readme): document pipeline run selfcal override persistence and cross-view flags`
+18. [x] `docs(progress): record Phase 55 implementation, Decision Log, and quality gates`
+19. [x] `docs(roadmap): mark Phase 55 micro-tasks and acceptance criteria completed`
