@@ -286,3 +286,171 @@ def test_pipeline_run_selfcal_suppresses_tracks_from_fault_quarantined_camera(
     assert payload["selfcal"]["quarantined_camera_frames"] == 1
     assert payload["selfcal"]["evidence_weights"]["FV"] == 0.0
     assert payload["summary"]["total_active_tracks"] == 0
+
+
+def test_pipeline_run_selfcal_signed_override_roundtrip_and_crossview(tmp_path: Path) -> None:
+    dataset = tmp_path / "roundtrip_dataset"
+    front_cam = demo_fisheye_camera(CameraId.FRONT)
+    drifted_mask = render_synthetic_semantic_mask(
+        front_cam,
+        demo_parking_aisle_polylines(),
+        RotationDelta.from_degrees(pitch=1.4),
+        line_thickness_px=3,
+        seed=0,
+    )
+    drifted_rgb = np.zeros((966, 1280, 3), dtype=np.uint8)
+    front_calib = {
+        "extrinsic": {"quaternion": [-0.5, 0.5, -0.5, 0.5], "translation": [3.6, 0.0, 0.8]},
+        "intrinsic": {
+            "aspect_ratio": 1.0,
+            "cx_offset": 0.0,
+            "cy_offset": 0.0,
+            "height": 966,
+            "k1": 420.0,
+            "k2": 0.0,
+            "k3": 0.0,
+            "k4": 0.0,
+            "model": "radial_poly",
+            "poly_order": 4,
+            "width": 1280,
+        },
+        "name": "FV",
+    }
+    for frame_id in ("00001", "00002", "00003"):
+        _write_four_camera_frame(dataset, frame_id)
+        cv2.imwrite(str(dataset / f"rgb_images/{frame_id}_FV.png"), drifted_rgb)
+        cv2.imwrite(str(dataset / f"semantic_annotations/gtLabels/{frame_id}_FV.png"), drifted_mask)
+        (dataset / f"calibration_data/{frame_id}_FV.json").write_text(
+            json.dumps(front_calib), encoding="utf-8"
+        )
+
+    hmac_key = "pipeline-e2e-hmac-material"
+    override_path = tmp_path / "signed_override.json"
+    out_run1 = tmp_path / "run1.json"
+    res1 = runner.invoke(
+        app,
+        [
+            "pipeline",
+            "run",
+            "--root",
+            str(dataset),
+            "--samples",
+            "3",
+            "--output",
+            str(out_run1),
+            "--selfcal-save-override",
+            str(override_path),
+            "--selfcal-key",
+            hmac_key,
+            "--selfcal-vehicle-id",
+            "VEH-E2E-01",
+            "--selfcal-crossview",
+        ],
+    )
+    assert res1.exit_code == 0
+    assert override_path.exists()
+    assert "Wrote signed calibration override" in res1.stdout
+    assert "CrossView audit:" in res1.stdout
+    assert hmac_key not in res1.stdout
+
+    p1 = read_json(out_run1)
+    assert hmac_key not in json.dumps(p1)
+    assert p1["selfcal"]["override_saved_path"] == str(override_path)
+    assert p1["selfcal"]["crossview_report"] is not None
+    assert "FV" in p1["selfcal"]["compensated_cameras"]
+
+    # Run 2 (1 frame only): warm-starts FV from signed override BEFORE frame 1
+    out_run2 = tmp_path / "run2.json"
+    res2 = runner.invoke(
+        app,
+        [
+            "pipeline",
+            "run",
+            "--root",
+            str(dataset),
+            "--samples",
+            "1",
+            "--output",
+            str(out_run2),
+            "--selfcal-override",
+            str(override_path),
+        ],
+        env={"NEARFIELD360_SELFCAL_KEY": hmac_key},
+    )
+    assert res2.exit_code == 0
+    p2 = read_json(out_run2)
+    assert p2["selfcal"]["frames_processed"] == 1
+    assert p2["selfcal"]["override_loaded"] is True
+    assert p2["selfcal"]["override_vehicle_id"] == "VEH-E2E-01"
+    assert p2["selfcal"]["override_applied_cameras"] == ["FV"]
+    assert p2["selfcal"]["compensated_cameras"] == ["FV"]
+    assert p2["selfcal"]["compensated_camera_frames"] == 1
+    assert p2["selfcal"]["evidence_weights"]["FV"] == 1.0
+
+
+def test_pipeline_run_selfcal_override_fails_closed_on_missing_key_or_tamper(
+    tmp_path: Path,
+) -> None:
+    dataset = tmp_path / "tamper_dataset"
+    _write_four_camera_frame(dataset, "00001")
+    override_path = tmp_path / "override.json"
+    out_missing = tmp_path / "missing_key.json"
+
+    res_missing = runner.invoke(
+        app,
+        [
+            "pipeline",
+            "run",
+            "--root",
+            str(dataset),
+            "--output",
+            str(out_missing),
+            "--selfcal-save-override",
+            str(override_path),
+        ],
+    )
+    assert res_missing.exit_code == 1
+    assert not out_missing.exists()
+
+    # Save a valid override, then tamper with vehicle_id and verify fail-closed rejection
+    hmac_key = "tamper-test-hmac-material"
+    out_ok = tmp_path / "ok.json"
+    res_ok = runner.invoke(
+        app,
+        [
+            "pipeline",
+            "run",
+            "--root",
+            str(dataset),
+            "--output",
+            str(out_ok),
+            "--selfcal-save-override",
+            str(override_path),
+            "--selfcal-key",
+            hmac_key,
+        ],
+    )
+    assert res_ok.exit_code == 0
+
+    tampered = read_json(override_path)
+    tampered["vehicle_id"] = "VEH-TAMPERED"
+    override_path.write_text(json.dumps(tampered), encoding="utf-8")
+
+    out_tamper = tmp_path / "tamper_out.json"
+    res_tamper = runner.invoke(
+        app,
+        [
+            "pipeline",
+            "run",
+            "--root",
+            str(dataset),
+            "--output",
+            str(out_tamper),
+            "--selfcal-override",
+            str(override_path),
+            "--selfcal-key",
+            hmac_key,
+        ],
+    )
+    assert res_tamper.exit_code == 1
+    assert not out_tamper.exists()
