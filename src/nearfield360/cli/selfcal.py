@@ -39,6 +39,7 @@ from nearfield360.selfcal.persistence import (
     sign_calibration_override,
     verify_calibration_override,
 )
+from nearfield360.selfcal.pipeline_stage import SurroundSelfCalStage
 from nearfield360.selfcal.scene import (
     demo_fisheye_camera,
     demo_parking_aisle_map,
@@ -593,6 +594,20 @@ def selfcal_audit(
     persistence_ok = verify_calibration_override(
         signed_override, secret_key=audit_hmac_material
     ) and (not verify_calibration_override(tampered_override, secret_key=audit_hmac_material))
+    stage_audit = SurroundSelfCalStage(
+        demo_parking_aisle_map(), cfg, initial_override=signed_override
+    )
+    stage_audit.process_frame(cv_rig, {CameraId.FRONT: mask})
+    stage_re_exported = stage_audit.export_signed_override(
+        secret_key=audit_hmac_material, vehicle_id="AVP-AUDIT-001"
+    )
+    stage_override_ok = (
+        stage_audit.summary().override_loaded
+        and "FV" in stage_audit.summary().override_applied_cameras
+        and verify_calibration_override(stage_re_exported, secret_key=audit_hmac_material)
+    )
+    stage_cv_report = stage_audit.audit_crossview(cv_corr, threshold_m=cfg.crossview_threshold_m)
+    stage_crossview_ok = stage_cv_report.overall_consistent
     checks = [
         (
             "Drift thresholds strictly ordered",
@@ -621,6 +636,14 @@ def selfcal_audit(
         (
             "HMAC-signed calibration override verifies valid payload and rejects tampering",
             persistence_ok,
+        ),
+        (
+            "SurroundSelfCalStage warm-starts from signed override and exports re-signed deltas",
+            stage_override_ok,
+        ),
+        (
+            "SurroundSelfCalStage cross-view audit passes on compensated four-camera rig",
+            stage_crossview_ok,
         ),
     ]
     compliant = all(passed for _, passed in checks)
