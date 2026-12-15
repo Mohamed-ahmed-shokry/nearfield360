@@ -439,3 +439,5 @@ selfcal:
   max_extracted_pixels: 400
   max_compensation_deg: 2.5
   min_updates_to_apply: 3
+  crossview_threshold_m: 0.15
+  default_vehicle_id: VEH-NEARFIELD360
