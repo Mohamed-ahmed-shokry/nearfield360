@@ -26,7 +26,10 @@ from nearfield360.selfcal.icp import ImageLandmarkCalibrator
 from nearfield360.selfcal.mask_extractor import extract_landmark_pixels
 from nearfield360.selfcal.models import CalibrationEstimate, DriftStatus, RotationDelta
 from nearfield360.selfcal.monitor import DriftMonitor
-from nearfield360.selfcal.persistence import SignedCalibrationOverride
+from nearfield360.selfcal.persistence import (
+    SignedCalibrationOverride,
+    sign_calibration_override,
+)
 from nearfield360.selfcal.viz import render_selfcal_dashboard
 
 
@@ -220,6 +223,28 @@ class SurroundSelfCalStage:
         """Return the latest evidence weight for ``camera_id`` (defaults to nominal 1.0)."""
         snapshot = self._latest_snapshots.get(camera_id)
         return self.discount_policy.nominal_weight if snapshot is None else snapshot.evidence_weight
+
+    def export_signed_override(
+        self,
+        *,
+        secret_key: str,
+        vehicle_id: str | None = None,
+        created_utc: str | None = None,
+    ) -> SignedCalibrationOverride:
+        """Sign currently active non-zero per-camera compensation deltas with HMAC-SHA256."""
+        deltas: dict[CameraId, RotationDelta] = {}
+        if self._manager is not None:
+            deltas = {
+                cid: delta
+                for cid, delta in self._manager.applied_deltas().items()
+                if delta != RotationDelta()
+            }
+        return sign_calibration_override(
+            deltas,
+            vehicle_id=vehicle_id or self.config.default_vehicle_id,
+            secret_key=secret_key,
+            created_utc=created_utc,
+        )
 
     def summary(
         self,
