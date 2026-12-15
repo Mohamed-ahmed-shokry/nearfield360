@@ -14,8 +14,16 @@ from nearfield360.geometry.bev import BevGrid
 from nearfield360.geometry.rig import SurroundRig
 from nearfield360.occupancy.evidence import OccupancyEvidence
 from nearfield360.selfcal.compensation import CompensationDecision
+from nearfield360.selfcal.crossview import (
+    demo_four_camera_rig,
+    synthesize_crossview_correspondences,
+)
 from nearfield360.selfcal.mask_extractor import render_synthetic_semantic_mask
 from nearfield360.selfcal.models import DriftStatus, RotationDelta
+from nearfield360.selfcal.persistence import (
+    sign_calibration_override,
+    verify_calibration_override,
+)
 from nearfield360.selfcal.pipeline_stage import (
     DriftDiscountPolicy,
     PipelineSelfCalReport,
@@ -137,3 +145,94 @@ def test_apply_drift_discount_scales_occupancy_evidence_and_validates_bounds() -
         apply_drift_discount(raw, 1.1)
     with pytest.raises(ValueError, match="drift discount weight"):
         apply_drift_discount(raw, float("nan"))
+
+
+def test_stage_override_warm_start_and_export_signed_override() -> None:
+    cfg = SelfCalConfig(min_updates_to_apply=3)
+    front_cam = demo_fisheye_camera(CameraId.FRONT)
+    rig = SurroundRig([front_cam])
+    polylines = demo_parking_aisle_polylines()
+    drift = RotationDelta.from_degrees(pitch=1.4)
+    hmac_key = "unit-test-hmac-material"
+    initial = sign_calibration_override(
+        {CameraId.FRONT: drift},
+        vehicle_id="VEH-POWERCYCLE-01",
+        secret_key=hmac_key,
+        created_utc="2026-12-15T10:00:00Z",
+    )
+
+    stage = SurroundSelfCalStage(demo_parking_aisle_map(), cfg, initial_override=initial)
+    # Before frame 1, export_signed_override returns empty deltas
+    empty_export = stage.export_signed_override(secret_key=hmac_key)
+    assert empty_export.deltas == {}
+    assert empty_export.vehicle_id == cfg.default_vehicle_id
+    assert verify_calibration_override(empty_export, secret_key=hmac_key)
+
+    # Frame 1 immediately uses preloaded compensated extrinsics (weight 1.0, not 0.25)
+    mask = render_synthetic_semantic_mask(front_cam, polylines, drift, line_thickness_px=3, seed=0)
+    weights = stage.process_frame(rig, {CameraId.FRONT: mask})
+    assert weights[CameraId.FRONT] == pytest.approx(1.0)
+
+    summary = stage.summary(closed_loop_feedback=True, override_saved_path="out/override.json")
+    assert summary.override_loaded is True
+    assert summary.override_vehicle_id == "VEH-POWERCYCLE-01"
+    assert summary.override_applied_cameras == ["FV"]
+    assert summary.override_saved_path == "out/override.json"
+    assert summary.compensated_cameras == ["FV"]
+
+    exported = stage.export_signed_override(secret_key=hmac_key, vehicle_id="VEH-POWERCYCLE-01")
+    assert "FV" in exported.deltas
+    assert exported.deltas["FV"] == drift
+    assert verify_calibration_override(exported, secret_key=hmac_key)
+
+
+def test_stage_audit_crossview_detects_drift_and_recovers_after_compensation() -> None:
+    cfg = SelfCalConfig(min_updates_to_apply=3)
+    rig = demo_four_camera_rig()
+    polylines = demo_parking_aisle_polylines()
+    stage = SurroundSelfCalStage(demo_parking_aisle_map(), cfg)
+
+    with pytest.raises(RuntimeError, match="at least one processed surround frame"):
+        stage.audit_crossview()
+
+    drift_fv = RotationDelta.from_degrees(pitch=1.4)
+    masks = {
+        cam.name: render_synthetic_semantic_mask(
+            cam,
+            polylines,
+            drift_fv if cam.name is CameraId.FRONT else RotationDelta(),
+            line_thickness_px=3,
+            seed=0,
+        )
+        for cam in rig
+    }
+
+    # Frame 1: FV is drifted but not yet compensated -> crossview audit flags inconsistency
+    stage.process_frame(rig, masks)
+    before = stage.audit_crossview()
+    assert before.overall_consistent is False
+    assert before.worst_rms_m > cfg.crossview_threshold_m
+
+    # Frames 2..3: FV reaches min_updates_to_apply and is compensated -> crossview recovers
+    stage.process_frame(rig, masks)
+    stage.process_frame(rig, masks)
+    after = stage.audit_crossview()
+    assert after.overall_consistent is True
+    assert after.worst_rms_m <= cfg.crossview_threshold_m
+
+    # Explicit pair_correspondences path works identically
+    explicit_corrs = synthesize_crossview_correspondences(
+        rig, drifted_deltas={CameraId.FRONT: drift_fv}, pixel_noise_px=0.0, seed=1
+    )
+    explicit_report = stage.audit_crossview(explicit_corrs, threshold_m=0.20)
+    assert explicit_report.overall_consistent is True
+    assert stage.summary().crossview_report == explicit_report
+
+    # Partial 1-camera rig gracefully yields empty pairs (overall_consistent=False)
+    single_stage = SurroundSelfCalStage(demo_parking_aisle_map(), cfg)
+    single_stage.process_frame(
+        SurroundRig([rig.get(CameraId.FRONT)]), {CameraId.FRONT: masks[CameraId.FRONT]}
+    )
+    partial_report = single_stage.audit_crossview()
+    assert partial_report.pairs == []
+    assert partial_report.overall_consistent is False
