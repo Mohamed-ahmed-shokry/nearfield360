@@ -706,6 +706,28 @@ def run_pipeline(
             help="HMAC-SHA256 secret key for verifying/signing calibration overrides.",
         ),
     ] = None,
+    selfcal_keyring: Annotated[
+        str | None,
+        typer.Option(
+            "--selfcal-keyring",
+            envvar="NEARFIELD360_SELFCAL_KEYRING",
+            help="Comma-separated 'key_id=secret' keyring for override verification and rotation.",
+        ),
+    ] = None,
+    selfcal_key_id: Annotated[
+        str | None,
+        typer.Option(
+            "--selfcal-key-id",
+            help="Key identifier embedded when persisting signed overrides (or active keyring ID).",
+        ),
+    ] = None,
+    selfcal_ttl_hours: Annotated[
+        float | None,
+        typer.Option(
+            "--selfcal-ttl-hours",
+            help="Optional lifetime in hours for persisted signed calibration overrides.",
+        ),
+    ] = None,
     selfcal_vehicle_id: Annotated[
         str | None,
         typer.Option(
@@ -720,10 +742,19 @@ def run_pipeline(
             help="Run multi-camera cross-view extrinsic consistency audit on the active rig.",
         ),
     ] = False,
+    selfcal_crossview_rollback: Annotated[
+        bool,
+        typer.Option(
+            "--selfcal-crossview-rollback/--no-selfcal-crossview-rollback",
+            help="Automatically roll back suspect compensated cameras if cross-view audit fails.",
+        ),
+    ] = False,
 ) -> None:
     """Run health, occupancy fusion, tracking, and risk over complete four-camera frames."""
     config = get_state(context).config
 
+    if selfcal_crossview_rollback:
+        selfcal_crossview = True
     if selfcal_override is not None or selfcal_save_override is not None or selfcal_crossview:
         selfcal = True
 
