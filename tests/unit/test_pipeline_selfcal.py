@@ -16,6 +16,8 @@ from nearfield360.selfcal import (
     demo_fisheye_camera,
     demo_parking_aisle_polylines,
     render_synthetic_semantic_mask,
+    save_signed_override,
+    sign_calibration_override,
 )
 from nearfield360.utils.artifacts import read_json
 
@@ -454,3 +456,118 @@ def test_pipeline_run_selfcal_override_fails_closed_on_missing_key_or_tamper(
     )
     assert res_tamper.exit_code == 1
     assert not out_tamper.exists()
+
+
+def test_pipeline_run_selfcal_keyring_round_trip_and_expired_rejection(tmp_path: Path) -> None:
+    dataset = tmp_path / "keyring_dataset"
+    _write_four_camera_frame(dataset, "00001")
+    k1_material = "pipeline-keyring-material-v1"
+    k2_material = "pipeline-keyring-material-v2"
+    keyring_spec = f"k1={k1_material},k2={k2_material}"
+
+    ov_k1 = tmp_path / "ov_k1.json"
+    out_1 = tmp_path / "out_1.json"
+    res_1 = runner.invoke(
+        app,
+        [
+            "pipeline",
+            "run",
+            "--root",
+            str(dataset),
+            "--output",
+            str(out_1),
+            "--selfcal-save-override",
+            str(ov_k1),
+            "--selfcal-keyring",
+            keyring_spec,
+            "--selfcal-key-id",
+            "k1",
+            "--selfcal-ttl-hours",
+            "24",
+            "--selfcal-crossview-rollback",
+        ],
+    )
+    assert res_1.exit_code == 0, res_1.stdout
+    saved_k1 = read_json(ov_k1)
+    assert saved_k1["key_id"] == "k1"
+    assert saved_k1["expires_utc"] is not None
+    p1 = read_json(out_1)
+    assert p1["selfcal"]["crossview_rollback"] is not None
+    assert "before_report" in p1["selfcal"]["crossview_rollback"]
+    assert "after_report" in p1["selfcal"]["crossview_rollback"]
+
+    # Reload k1-signed override using dual keyring (active=k2) and persist rotated k2 override
+    ov_k2 = tmp_path / "ov_k2.json"
+    out_2 = tmp_path / "out_2.json"
+    res_2 = runner.invoke(
+        app,
+        [
+            "pipeline",
+            "run",
+            "--root",
+            str(dataset),
+            "--output",
+            str(out_2),
+            "--selfcal-override",
+            str(ov_k1),
+            "--selfcal-save-override",
+            str(ov_k2),
+            "--selfcal-keyring",
+            keyring_spec,
+            "--selfcal-ttl-hours",
+            "48",
+        ],
+    )
+    assert res_2.exit_code == 0, res_2.stdout
+    p2 = read_json(out_2)
+    assert p2["selfcal"]["override_loaded"] is True
+    assert p2["selfcal"]["override_key_id"] == "k1"
+    assert read_json(ov_k2)["key_id"] == "k2"
+
+    # Expired override fails closed
+    expired_path = tmp_path / "expired.json"
+    expired_ov = sign_calibration_override(
+        {CameraId.FRONT: RotationDelta.from_degrees(pitch=1.0)},
+        vehicle_id="VEH-EXPIRED",
+        secret_key=k1_material,
+        key_id="k1",
+        created_utc="2020-01-01T00:00:00Z",
+        expires_utc="2020-01-02T00:00:00Z",
+    )
+    save_signed_override(expired_path, expired_ov)
+    out_exp = tmp_path / "out_exp.json"
+    res_exp = runner.invoke(
+        app,
+        [
+            "pipeline",
+            "run",
+            "--root",
+            str(dataset),
+            "--output",
+            str(out_exp),
+            "--selfcal-override",
+            str(expired_path),
+            "--selfcal-keyring",
+            keyring_spec,
+        ],
+    )
+    assert res_exp.exit_code == 1
+    assert not out_exp.exists()
+
+    # Malformed keyring fails closed
+    res_bad_ring = runner.invoke(
+        app,
+        [
+            "pipeline",
+            "run",
+            "--root",
+            str(dataset),
+            "--output",
+            str(tmp_path / "bad_ring.json"),
+            "--selfcal-override",
+            str(ov_k1),
+            "--selfcal-keyring",
+            "malformed-no-equals",
+        ],
+    )
+    assert res_bad_ring.exit_code == 1
