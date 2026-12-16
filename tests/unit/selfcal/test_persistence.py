@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
 import pytest
+from pydantic import ValidationError
 
 from nearfield360.data.woodscape import CameraId
 from nearfield360.selfcal.crossview import (
@@ -16,8 +18,11 @@ from nearfield360.selfcal.crossview import (
 )
 from nearfield360.selfcal.models import RotationDelta
 from nearfield360.selfcal.persistence import (
+    OverrideKeyring,
     apply_signed_override_to_rig,
+    is_override_expired,
     load_signed_override,
+    rotate_signed_override,
     save_signed_override,
     sign_calibration_override,
     verify_calibration_override,
@@ -114,3 +119,135 @@ def test_sign_validation_rejects_empty_vehicle_id_or_secret() -> None:
         sign_calibration_override(delta, vehicle_id="   ", secret_key=TEST_SIGNING_MATERIAL)
     with pytest.raises(ValueError, match="secret_key"):
         sign_calibration_override(delta, vehicle_id="AVP-1", secret_key="")
+
+
+def test_override_keyring_validation_and_cli_spec_parsing() -> None:
+    ring = OverrideKeyring.from_cli_spec(f"k1={TEST_SIGNING_MATERIAL}, k2={WRONG_SIGNING_MATERIAL}")
+    assert ring.active_key_id == "k2"
+    assert ring.active_secret == WRONG_SIGNING_MATERIAL
+    assert ring.key_for("k1") == TEST_SIGNING_MATERIAL
+    assert ring.key_for(None) == WRONG_SIGNING_MATERIAL
+    assert ring.key_for("missing") is None
+
+    ring_explicit = OverrideKeyring.from_cli_spec(
+        f"k1={TEST_SIGNING_MATERIAL},k2={WRONG_SIGNING_MATERIAL},", active_key_id="k1"
+    )
+    assert ring_explicit.active_key_id == "k1"
+
+    with pytest.raises(ValueError, match="key_id=secret"):
+        OverrideKeyring.from_cli_spec("bad-entry-without-equals")
+    with pytest.raises(ValueError, match="non-empty"):
+        OverrideKeyring.from_cli_spec("k1=")
+    with pytest.raises(ValueError, match="duplicate"):
+        OverrideKeyring.from_cli_spec("k1=a,k1=b")
+    with pytest.raises(ValueError, match="at least one"):
+        OverrideKeyring.from_cli_spec(" , ")
+    with pytest.raises(ValidationError, match="non-empty"):
+        OverrideKeyring(active_key_id="k1", keys={"   ": "sec", "k1": "sec"})
+    with pytest.raises(ValidationError, match="must be non-empty"):
+        OverrideKeyring(active_key_id="k1", keys={"k1": ""})
+    with pytest.raises(ValidationError, match="not present"):
+        OverrideKeyring(active_key_id="k9", keys={"k1": "sec"})
+
+
+def test_keyring_signing_expiry_enforcement_and_rotation(tmp_path: Path) -> None:
+    created = datetime(2026, 12, 16, 10, 0, 0, tzinfo=UTC)
+    created_iso = created.isoformat().replace("+00:00", "Z")
+    ring_v1 = OverrideKeyring(active_key_id="k1", keys={"k1": TEST_SIGNING_MATERIAL})
+    ring_both = OverrideKeyring(
+        active_key_id="k2",
+        keys={"k1": TEST_SIGNING_MATERIAL, "k2": WRONG_SIGNING_MATERIAL},
+    )
+    ring_v2_only = OverrideKeyring(active_key_id="k2", keys={"k2": WRONG_SIGNING_MATERIAL})
+
+    deltas = {CameraId.FRONT: RotationDelta.from_degrees(pitch=1.1)}
+    signed = sign_calibration_override(
+        deltas,
+        vehicle_id="AVP-VEH-099",
+        keyring=ring_v1,
+        created_utc=created_iso,
+        ttl_hours=24.0,
+    )
+    assert signed.key_id == "k1"
+    assert signed.expires_utc == "2026-12-17T10:00:00Z"
+
+    # Valid before expiry with dual-key ring
+    assert is_override_expired(signed, now_utc=created + timedelta(hours=12)) is False
+    assert (
+        verify_calibration_override(
+            signed, keyring=ring_both, now_utc=created + timedelta(hours=12)
+        )
+        is True
+    )
+    # Tampering with key_id or expires_utc invalidates signature
+    assert (
+        verify_calibration_override(
+            signed.model_copy(update={"key_id": "k2"}),
+            keyring=ring_both,
+            now_utc=created,
+        )
+        is False
+    )
+    assert (
+        verify_calibration_override(
+            signed.model_copy(update={"expires_utc": "2099-01-01T00:00:00Z"}),
+            keyring=ring_both,
+            now_utc=created,
+        )
+        is False
+    )
+
+    # Expired fails closed unless check_expiry=False
+    after_expiry = created + timedelta(hours=25)
+    assert is_override_expired(signed, now_utc=after_expiry) is True
+    assert verify_calibration_override(signed, keyring=ring_both, now_utc=after_expiry) is False
+    assert (
+        verify_calibration_override(
+            signed, keyring=ring_both, now_utc=after_expiry, check_expiry=False
+        )
+        is True
+    )
+
+    out_path = tmp_path / "k1_override.json"
+    save_signed_override(out_path, signed)
+    with pytest.raises(ValueError, match="expired"):
+        load_signed_override(out_path, keyring=ring_both, now_utc=after_expiry)
+    with pytest.raises(ValueError, match="unknown calibration override key_id"):
+        load_signed_override(out_path, keyring=ring_v2_only, now_utc=created)
+
+    # Rotate k1 -> k2 with fresh 48h TTL
+    rotated = rotate_signed_override(
+        signed,
+        keyring=ring_both,
+        ttl_hours=48.0,
+        now_utc=created + timedelta(hours=1),
+    )
+    assert rotated.key_id == "k2"
+    assert rotated.deltas == signed.deltas
+    assert rotated.expires_utc == "2026-12-18T11:00:00Z"
+    assert (
+        verify_calibration_override(
+            rotated, keyring=ring_v2_only, now_utc=created + timedelta(hours=2)
+        )
+        is True
+    )
+
+    # Sign validation edge cases
+    with pytest.raises(ValueError, match="not present in keyring"):
+        sign_calibration_override(deltas, vehicle_id="AVP-1", keyring=ring_v1, key_id="missing")
+    with pytest.raises(ValueError, match="key_id must be a non-empty"):
+        sign_calibration_override(
+            deltas, vehicle_id="AVP-1", secret_key=TEST_SIGNING_MATERIAL, key_id="   "
+        )
+    with pytest.raises(ValueError, match="ttl_hours"):
+        sign_calibration_override(
+            deltas, vehicle_id="AVP-1", secret_key=TEST_SIGNING_MATERIAL, ttl_hours=0.0
+        )
+    # Explicit expires_utc without Z suffix (naive UTC) is accepted
+    explicit = sign_calibration_override(
+        deltas,
+        vehicle_id="AVP-1",
+        secret_key=TEST_SIGNING_MATERIAL,
+        expires_utc="2026-12-20T00:00:00",
+    )
+    assert is_override_expired(explicit, now_utc=created) is False
