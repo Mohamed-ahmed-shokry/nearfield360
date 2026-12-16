@@ -87,6 +87,8 @@ class SignedCalibrationOverride(BaseModel):
     schema_version: str = Field(default=OVERRIDE_SCHEMA_VERSION, min_length=1)
     vehicle_id: str = Field(..., min_length=1)
     created_utc: str = Field(..., min_length=1)
+    key_id: str | None = Field(default=None, min_length=1)
+    expires_utc: str | None = Field(default=None, min_length=1)
     deltas: dict[str, RotationDelta]
     payload_sha256: str = Field(..., min_length=64, max_length=64)
     hmac_sha256: str = Field(..., min_length=64, max_length=64)
@@ -98,8 +100,10 @@ def _canonical_payload_bytes(
     vehicle_id: str,
     created_utc: str,
     deltas: Mapping[str, RotationDelta],
+    key_id: str | None = None,
+    expires_utc: str | None = None,
 ) -> bytes:
-    payload = {
+    payload: dict[str, object] = {
         "schema_version": schema_version,
         "vehicle_id": vehicle_id,
         "created_utc": created_utc,
@@ -107,6 +111,10 @@ def _canonical_payload_bytes(
             cam_key: delta.model_dump(mode="json") for cam_key, delta in sorted(deltas.items())
         },
     }
+    if key_id is not None:
+        payload["key_id"] = key_id
+    if expires_utc is not None:
+        payload["expires_utc"] = expires_utc
     return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
