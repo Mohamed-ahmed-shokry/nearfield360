@@ -441,3 +441,6 @@ selfcal:
   min_updates_to_apply: 3
   crossview_threshold_m: 0.15
   default_vehicle_id: VEH-NEARFIELD360
+  override_ttl_hours: 720.0
+  default_key_id: k1
+  crossview_rollback_enabled: true
