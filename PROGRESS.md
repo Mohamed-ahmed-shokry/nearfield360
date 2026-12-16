@@ -4257,3 +4257,55 @@ Phase 55 integrates Phase 54's HMAC-SHA256 signed calibration override persisten
 | Self-cal compliance audit | `uv run nearfield360 selfcal audit` | 15/15 checks COMPLIANT |
 | Release audit | `uv run nearfield360 release audit` | passed (41 CLI groups) |
 | Local CI parity (lock, pre-commit, build, twine) | `uv lock --check`, `uv run pre-commit run --all-files --show-diff-on-failure`, `uv build`, `uv run twine check dist/*` | verified in Stage D |
+
+## Phase 56: Calibration Override Keyring Rotation, Expiry Enforcement & Cross-View-Guided Automatic Rollback Guard (Roadmap Item 47)
+
+**Status:** Completed
+**Repository Branch:** `phase/selfcal-keyring-expiry-rollback`
+**Test Suite:** 308 focused config + selfcal + CLI + pipeline tests passed (0 failures)
+**Type Checking:** `mypy --strict` clean
+**Linting & Style:** `ruff check` and `ruff format --check` clean; `pre-commit run --all-files` clean
+**CLI Command Groups:** 41 registered groups (`selfcal rotate`, `selfcal persist --key-id / --ttl-hours`, `pipeline run --selfcal-keyring / --selfcal-crossview-rollback`, 17-check `selfcal audit`)
+
+---
+
+### 1. Milestone Objectives & Scope
+
+Phase 56 closes the two remaining production-safety gaps from Phase 55 for UN R155 / ISO/SAE 21434 key lifecycle management and ISO 21448 SOTIF runtime safety:
+
+1. **Configuration (`nearfield360.config.SelfCalConfig`, `configs/default.yaml`)**:
+   - Added `override_ttl_hours` (default `720.0` hours / 30 days), `default_key_id` (default `"k1"`), and `crossview_rollback_enabled` (default `True`).
+2. **Keyring Rotation & Override Expiry (`nearfield360.selfcal.persistence`)**:
+   - Added `OverrideKeyring` (multi-key HMAC store with `active_key_id`, `keys`, `active_secret`, `key_for(...)`, and `from_cli_spec(...)`).
+   - Extended `SignedCalibrationOverride` with backwards-compatible optional `key_id` and `expires_utc` fields cryptographically bound into canonical SHA-256 and HMAC-SHA256.
+   - Implemented `is_override_expired(...)` and `rotate_signed_override(...)`, and extended `sign_calibration_override`, `verify_calibration_override`, `load_signed_override`, and `apply_signed_override_to_rig` with keyring lookup and fail-closed expiry enforcement.
+3. **Cross-View-Guided Automatic Rollback Guard (`nearfield360.selfcal.crossview`, `nearfield360.selfcal.pipeline_stage`)**:
+   - Implemented `identify_inconsistent_cameras(report)` to isolate offending camera(s) from overlapping adjacent pair failures.
+   - Added `CrossViewRollbackResult` and `SurroundSelfCalStage.guard_crossview_or_rollback(...)` to automatically roll back suspect compensated cameras to factory extrinsics and re-audit consistency.
+   - Extended `SurroundSelfCalStage.export_signed_override(...)` and `PipelineSelfCalReport` with `override_key_id`, `override_expires_utc`, and `crossview_rollback` telemetry.
+4. **CLI & 17-Check Compliance Audit (`nearfield360.cli.selfcal`, `nearfield360.cli.pipeline`)**:
+   - Added `nearfield360 selfcal rotate` subcommand and extended `selfcal persist` with `--key-id` and `--ttl-hours`.
+   - Extended `nearfield360 pipeline run` with `--selfcal-keyring` (`NEARFIELD360_SELFCAL_KEYRING`), `--selfcal-key-id`, `--selfcal-ttl-hours`, and `--selfcal-crossview-rollback/--no-selfcal-crossview-rollback`.
+   - Extended `nearfield360 selfcal audit` from 15 to 17 compliance checks covering keyring rotation/expiry and cross-view automatic rollback.
+
+---
+
+### 2. Key Findings & Autonomous Decision Log
+
+1. **Decision**: Include `key_id` and `expires_utc` in `_canonical_payload_bytes` only when not `None`.
+   - *Rationale*: Preserves 100% cryptographic backwards compatibility with Phase 54/55 v1.0 overrides while binding lifecycle metadata into SHA-256 and HMAC-SHA256 whenever present so tampering with `key_id` or `expires_utc` fails verification.
+2. **Decision**: Isolate suspect cameras in `identify_inconsistent_cameras` by selecting cameras with maximum failed-pair participation.
+   - *Rationale*: In a 4-camera surround ring (`FV-MVL`, `FV-MVR`, `RV-MVL`, `RV-MVR`), a single miscalibrated camera fails both of its adjacent pairs (count=2) while its neighbors fail only once (count=1), uniquely isolating the culprit before rolling back.
+3. **Decision**: Make `--selfcal-crossview-rollback` auto-enable `--selfcal-crossview` and `--selfcal` in `nearfield360 pipeline run`, and fail closed on unknown `key_id`, malformed keyring spec, or expired overrides.
+   - *Rationale*: Mirrors existing `pipeline run` ergonomics and enforces UN R155 / ISO 21448 fail-closed safety guarantees.
+
+---
+
+### 3. Verification & Quality Gates
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Focused config, selfcal, CLI & pipeline suite | `uv run pytest -q tests/unit/test_config.py tests/unit/selfcal tests/unit/test_selfcal_cli.py tests/unit/test_pipeline_selfcal.py tests/unit/test_pipeline_cli.py` | 308 passed (0 failures) |
+| Self-cal compliance audit | `uv run nearfield360 selfcal audit` | 17/17 checks COMPLIANT |
+| Release audit | `uv run nearfield360 release audit` | passed (41 CLI groups) |
+| Local CI parity (lock, pre-commit, build, twine, wheel smoke) | `uv lock --check`, `uv run pre-commit run --all-files --show-diff-on-failure`, `uv build`, `uv run twine check dist/*` | all passed |
