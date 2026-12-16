@@ -289,10 +289,11 @@ def test_stage_guard_crossview_or_rollback_restores_consistency_on_bad_override(
     cfg = SelfCalConfig(min_updates_to_apply=3, crossview_rollback_enabled=True)
     rig = demo_four_camera_rig()
     polylines = demo_parking_aisle_polylines()
+    rollback_material = "stage-rollback-test-material"
     bad_override = sign_calibration_override(
         {CameraId.FRONT: RotationDelta.from_degrees(pitch=1.5)},
         vehicle_id="VEH-ROLLBACK-01",
-        secret_key="stage-rollback-test-material",
+        secret_key=rollback_material,
     )
     stage = SurroundSelfCalStage(demo_parking_aisle_map(), cfg, initial_override=bad_override)
     # True cameras have zero drift, so the bad FV override creates cross-view inconsistency
