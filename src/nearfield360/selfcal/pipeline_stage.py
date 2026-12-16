@@ -32,6 +32,7 @@ from nearfield360.selfcal.mask_extractor import extract_landmark_pixels
 from nearfield360.selfcal.models import CalibrationEstimate, DriftStatus, RotationDelta
 from nearfield360.selfcal.monitor import DriftMonitor
 from nearfield360.selfcal.persistence import (
+    OverrideKeyring,
     SignedCalibrationOverride,
     sign_calibration_override,
 )
@@ -250,9 +251,13 @@ class SurroundSelfCalStage:
     def export_signed_override(
         self,
         *,
-        secret_key: str,
+        secret_key: str | None = None,
+        keyring: OverrideKeyring | None = None,
+        key_id: str | None = None,
         vehicle_id: str | None = None,
         created_utc: str | None = None,
+        expires_utc: str | None = None,
+        ttl_hours: float | None = None,
     ) -> SignedCalibrationOverride:
         """Sign currently active non-zero per-camera compensation deltas with HMAC-SHA256."""
         deltas: dict[CameraId, RotationDelta] = {}
@@ -266,7 +271,11 @@ class SurroundSelfCalStage:
             deltas,
             vehicle_id=vehicle_id or self.config.default_vehicle_id,
             secret_key=secret_key,
+            keyring=keyring,
+            key_id=key_id,
             created_utc=created_utc,
+            expires_utc=expires_utc,
+            ttl_hours=ttl_hours,
         )
 
     def audit_crossview(
