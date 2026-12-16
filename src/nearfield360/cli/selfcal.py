@@ -754,6 +754,14 @@ def persist(
     signing_material: Annotated[
         str, typer.Option("--secret", help="HMAC-SHA256 signing key for the override artifact.")
     ] = "nearfield360-selfcal-demo-hmac",
+    key_id: Annotated[
+        str | None,
+        typer.Option("--key-id", help="Optional key identifier embedded in the signed payload."),
+    ] = None,
+    ttl_hours: Annotated[
+        float | None,
+        typer.Option("--ttl-hours", help="Optional override lifetime in hours before expiry."),
+    ] = None,
     output: Annotated[
         Path,
         typer.Option(
@@ -771,6 +779,8 @@ def persist(
         {camera: delta},
         vehicle_id=vehicle_id,
         secret_key=signing_material,
+        key_id=key_id,
+        ttl_hours=ttl_hours,
     )
     save_signed_override(output, signed, overwrite=True)
     verified = load_signed_override(output, secret_key=signing_material)
