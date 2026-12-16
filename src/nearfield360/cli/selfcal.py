@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -610,6 +611,49 @@ def selfcal_audit(
     )
     stage_cv_report = stage_audit.audit_crossview(cv_corr, threshold_m=cfg.crossview_threshold_m)
     stage_crossview_ok = stage_cv_report.overall_consistent
+    audit_ring = OverrideKeyring(
+        active_key_id="k2",
+        keys={"k1": audit_hmac_material, "k2": f"{audit_hmac_material}-v2"},
+    )
+    k1_override = sign_calibration_override(
+        {CameraId.FRONT: cv_drift},
+        vehicle_id="AVP-AUDIT-001",
+        keyring=audit_ring,
+        key_id="k1",
+        created_utc="2026-12-16T00:00:00Z",
+        ttl_hours=24.0,
+    )
+    k2_override = rotate_signed_override(
+        k1_override,
+        keyring=audit_ring,
+        ttl_hours=24.0,
+        now_utc=datetime(2026, 12, 16, 1, 0, tzinfo=UTC),
+    )
+    keyring_lifecycle_ok = (
+        k2_override.key_id == "k2"
+        and verify_calibration_override(
+            k2_override, keyring=audit_ring, now_utc=datetime(2026, 12, 16, 2, 0, tzinfo=UTC)
+        )
+        and not verify_calibration_override(
+            k2_override, keyring=audit_ring, now_utc=datetime(2026, 12, 18, 0, 0, tzinfo=UTC)
+        )
+    )
+    rb_stage = SurroundSelfCalStage(demo_parking_aisle_map(), cfg, initial_override=signed_override)
+    clean_fv_mask = render_synthetic_semantic_mask(
+        cv_rig.get(CameraId.FRONT),
+        demo_parking_aisle_polylines(),
+        RotationDelta(),
+        line_thickness_px=3,
+        seed=0,
+    )
+    rb_stage.process_frame(cv_rig, {CameraId.FRONT: clean_fv_mask})
+    clean_cv_corr = synthesize_crossview_correspondences(cv_rig, pixel_noise_px=0.0, seed=0)
+    rb_res = rb_stage.guard_crossview_or_rollback(
+        clean_cv_corr, threshold_m=cfg.crossview_threshold_m
+    )
+    auto_rollback_ok = (
+        rb_res.triggered and rb_res.rolled_back_cameras == ["FV"] and rb_res.restored_consistency
+    )
     checks = [
         (
             "Drift thresholds strictly ordered",
@@ -646,6 +690,14 @@ def selfcal_audit(
         (
             "SurroundSelfCalStage cross-view audit passes on compensated four-camera rig",
             stage_crossview_ok,
+        ),
+        (
+            "Override keyring rotates keys (k1 -> k2) and rejects expired overrides",
+            keyring_lifecycle_ok,
+        ),
+        (
+            "Cross-view auto-rollback guard isolates and reverts faulty camera override",
+            auto_rollback_ok,
         ),
     ]
     compliant = all(passed for _, passed in checks)
