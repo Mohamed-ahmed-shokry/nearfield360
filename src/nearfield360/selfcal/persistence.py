@@ -5,8 +5,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -118,35 +119,95 @@ def _canonical_payload_bytes(
     return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
+def _parse_utc_timestamp(value: str) -> datetime:
+    cleaned = value.strip()
+    if cleaned.endswith("Z"):
+        cleaned = f"{cleaned[:-1]}+00:00"
+    parsed = datetime.fromisoformat(cleaned)
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def is_override_expired(
+    override: SignedCalibrationOverride,
+    *,
+    now_utc: datetime | None = None,
+) -> bool:
+    """Return True when ``override.expires_utc`` is set and ``now_utc >= expires_utc``."""
+    if override.expires_utc is None:
+        return False
+    now = datetime.now(UTC) if now_utc is None else now_utc.astimezone(UTC)
+    expires = _parse_utc_timestamp(override.expires_utc)
+    return now >= expires
+
+
 def sign_calibration_override(
     deltas: Mapping[CameraId, RotationDelta],
     *,
     vehicle_id: str,
-    secret_key: str,
+    secret_key: str | None = None,
+    keyring: OverrideKeyring | None = None,
+    key_id: str | None = None,
     created_utc: str | None = None,
+    expires_utc: str | None = None,
+    ttl_hours: float | None = None,
 ) -> SignedCalibrationOverride:
     """Sign per-camera rotation deltas with canonical SHA-256 and HMAC-SHA256."""
     cleaned_vehicle_id = vehicle_id.strip()
     if not cleaned_vehicle_id:
         raise ValueError("vehicle_id must be a non-empty string")
-    if not secret_key:
-        raise ValueError("secret_key must be non-empty")
 
-    timestamp = created_utc or datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    resolved_key_id = key_id
+    if keyring is not None:
+        if resolved_key_id is None:
+            resolved_key_id = keyring.active_key_id
+        resolved_secret = keyring.key_for(resolved_key_id)
+        if not resolved_secret:
+            raise ValueError(f"key_id '{resolved_key_id}' is not present in keyring")
+    else:
+        resolved_secret = secret_key or ""
+        if not resolved_secret:
+            raise ValueError("secret_key must be non-empty")
+
+    if resolved_key_id is not None:
+        resolved_key_id = resolved_key_id.strip()
+        if not resolved_key_id:
+            raise ValueError("key_id must be a non-empty string when provided")
+
+    created_dt = (
+        datetime.now(UTC) if created_utc is None else _parse_utc_timestamp(created_utc)
+    )
+    timestamp = created_utc or created_dt.isoformat().replace("+00:00", "Z")
+
+    resolved_expires = expires_utc
+    if resolved_expires is None and ttl_hours is not None:
+        if not math.isfinite(ttl_hours) or ttl_hours <= 0.0:
+            raise ValueError("ttl_hours must be a positive finite duration")
+        resolved_expires = (
+            (created_dt + timedelta(hours=ttl_hours)).isoformat().replace("+00:00", "Z")
+        )
+    elif resolved_expires is not None:
+        _parse_utc_timestamp(resolved_expires)
+
     string_deltas = {cam_id.value: delta for cam_id, delta in deltas.items()}
     payload_bytes = _canonical_payload_bytes(
         schema_version=OVERRIDE_SCHEMA_VERSION,
         vehicle_id=cleaned_vehicle_id,
         created_utc=timestamp,
         deltas=string_deltas,
+        key_id=resolved_key_id,
+        expires_utc=resolved_expires,
     )
     payload_sha256 = hashlib.sha256(payload_bytes).hexdigest()
-    signature = hmac.new(secret_key.encode("utf-8"), payload_bytes, hashlib.sha256).hexdigest()
+    signature = hmac.new(resolved_secret.encode("utf-8"), payload_bytes, hashlib.sha256).hexdigest()
 
     return SignedCalibrationOverride(
         schema_version=OVERRIDE_SCHEMA_VERSION,
         vehicle_id=cleaned_vehicle_id,
         created_utc=timestamp,
+        key_id=resolved_key_id,
+        expires_utc=resolved_expires,
         deltas=string_deltas,
         payload_sha256=payload_sha256,
         hmac_sha256=signature,
