@@ -253,9 +253,7 @@ def verify_calibration_override(
     hmac_ok = hmac.compare_digest(override.hmac_sha256, expected_hmac)
     if not (sha_ok and hmac_ok):
         return False
-    if check_expiry and is_override_expired(override, now_utc=now_utc):
-        return False
-    return True
+    return not (check_expiry and is_override_expired(override, now_utc=now_utc))
 
 
 def _assert_override_valid(
