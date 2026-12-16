@@ -114,7 +114,7 @@ def test_cli_selfcal_audit_is_compliant(as_json: bool, tmp_path: Path) -> None:
     assert res.exit_code == 0
     saved = json.loads((tmp_path / "audit.json").read_text(encoding="utf-8"))
     assert saved["compliant"] is True
-    assert saved["passed_checks"] == saved["total_checks"] == 15
+    assert saved["passed_checks"] == saved["total_checks"] == 17
     assert ("COMPLIANT" in res.stdout) or as_json
 
 
@@ -297,3 +297,89 @@ def test_cli_selfcal_persist_signs_writes_and_verifies(tmp_path: Path) -> None:
     assert plain.exit_code == 0
     assert "VERIFIED" in plain.stdout
     assert plain_path.exists()
+
+
+def test_cli_selfcal_persist_lifecycle_and_rotate(tmp_path: Path) -> None:
+    orig_file = tmp_path / "k1_override.json"
+    rotated_file = tmp_path / "k2_override.json"
+    key_v1 = "cli-rotate-test-key-v1"
+    key_v2 = "cli-rotate-test-key-v2"
+
+    persist_res = runner.invoke(
+        app,
+        [
+            "selfcal",
+            "persist",
+            "--vehicle-id",
+            "AVP-ROT-001",
+            "--camera",
+            "FV",
+            "--pitch",
+            "1.1",
+            "--secret",
+            key_v1,
+            "--key-id",
+            "k1",
+            "--ttl-hours",
+            "24",
+            "--output",
+            str(orig_file),
+            "--json",
+        ],
+    )
+    assert persist_res.exit_code == 0
+    p_data = json.loads(persist_res.stdout)
+    assert p_data["override"]["key_id"] == "k1"
+    assert p_data["override"]["expires_utc"] is not None
+
+    rot_res = runner.invoke(
+        app,
+        [
+            "selfcal",
+            "rotate",
+            "--input",
+            str(orig_file),
+            "--keyring",
+            f"k1={key_v1},k2={key_v2}",
+            "--ttl-hours",
+            "48",
+            "--output",
+            str(rotated_file),
+            "--json",
+        ],
+    )
+    assert rot_res.exit_code == 0
+    r_data = json.loads(rot_res.stdout)
+    assert r_data["previous_key_id"] == "k1"
+    assert r_data["active_key_id"] == "k2"
+    assert r_data["verified"] is True
+    assert rotated_file.exists()
+
+    # Plain-text in-place rotation
+    in_place = runner.invoke(
+        app,
+        [
+            "selfcal",
+            "rotate",
+            "--input",
+            str(rotated_file),
+            "--keyring",
+            f"k2={key_v2},k3={key_v1}",
+        ],
+    )
+    assert in_place.exit_code == 0
+    assert "k2 -> k3" in in_place.stdout
+
+    # Fail-closed when keyring does not contain the signing key
+    bad = runner.invoke(
+        app,
+        [
+            "selfcal",
+            "rotate",
+            "--input",
+            str(orig_file),
+            "--keyring",
+            f"k2={key_v2}",
+        ],
+    )
+    assert bad.exit_code == 1
