@@ -25,6 +25,7 @@ from nearfield360.selfcal.crossview import (
     ADJACENT_CAMERA_PAIRS,
     CrossViewConsistencyReport,
     check_crossview_consistency,
+    identify_inconsistent_cameras,
     synthesize_crossview_correspondences,
 )
 from nearfield360.selfcal.icp import ImageLandmarkCalibrator
@@ -329,6 +330,82 @@ class SurroundSelfCalStage:
         )
         self._last_crossview_report = report
         return report
+
+    def guard_crossview_or_rollback(
+        self,
+        pair_correspondences: Mapping[
+            tuple[CameraId, CameraId],
+            Sequence[tuple[tuple[float, float], tuple[float, float]]],
+        ]
+        | None = None,
+        *,
+        threshold_m: float | None = None,
+    ) -> CrossViewRollbackResult:
+        """Audit cross-view consistency and roll back suspect compensated cameras on failure."""
+        before_report = self.audit_crossview(pair_correspondences, threshold_m=threshold_m)
+        if before_report.overall_consistent or not self.config.crossview_rollback_enabled:
+            result = CrossViewRollbackResult(
+                triggered=False,
+                suspect_cameras=[],
+                rolled_back_cameras=[],
+                before_report=before_report,
+                after_report=before_report,
+                restored_consistency=before_report.overall_consistent,
+            )
+            self._last_rollback_result = result
+            return result
+
+        if self._manager is None:  # pragma: no cover - guarded by audit_crossview
+            raise RuntimeError("guard_crossview_or_rollback requires a processed frame")
+        suspects = identify_inconsistent_cameras(before_report)
+        targets = [cid for cid in suspects if self._manager.applied_delta(cid) != RotationDelta()]
+        if not targets:
+            failed_cams = sorted(
+                {
+                    cid
+                    for pair in before_report.pairs
+                    if not pair.consistent
+                    for cid in (pair.camera_a, pair.camera_b)
+                },
+                key=lambda c: c.value,
+            )
+            targets = [
+                cid for cid in failed_cams if self._manager.applied_delta(cid) != RotationDelta()
+            ]
+
+        reason = (
+            f"cross-view consistency rollback (worst_rms={before_report.worst_rms_m:.3f}m"
+            f" > {before_report.threshold_m:.3f}m)"
+        )
+        for cid in targets:
+            self._manager.rollback(cid, reason=reason)
+            snap = self._latest_snapshots.get(cid)
+            if snap is not None:
+                self._latest_snapshots[cid] = snap.model_copy(
+                    update={
+                        "compensated": False,
+                        "last_decision": CompensationDecision.ROLLED_BACK,
+                        "evidence_weight": self.discount_policy.weight_for(
+                            snap.status, compensated=False
+                        ),
+                    }
+                )
+
+        after_report = (
+            self.audit_crossview(pair_correspondences, threshold_m=threshold_m)
+            if targets
+            else before_report
+        )
+        result = CrossViewRollbackResult(
+            triggered=bool(targets),
+            suspect_cameras=[cid.value for cid in suspects],
+            rolled_back_cameras=[cid.value for cid in targets],
+            before_report=before_report,
+            after_report=after_report,
+            restored_consistency=after_report.overall_consistent,
+        )
+        self._last_rollback_result = result
+        return result
 
     def summary(
         self,
