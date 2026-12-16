@@ -212,25 +212,72 @@ def sign_calibration_override(
     )
 
 
+def _resolve_verification_secret(
+    override: SignedCalibrationOverride,
+    *,
+    secret_key: str | None = None,
+    keyring: OverrideKeyring | None = None,
+) -> str | None:
+    if keyring is not None:
+        return keyring.key_for(override.key_id)
+    if secret_key:
+        return secret_key
+    return None
+
+
 def verify_calibration_override(
     override: SignedCalibrationOverride,
     *,
-    secret_key: str,
+    secret_key: str | None = None,
+    keyring: OverrideKeyring | None = None,
+    now_utc: datetime | None = None,
+    check_expiry: bool = True,
 ) -> bool:
-    """Verify canonical SHA-256 and HMAC-SHA256 in constant time."""
-    if not secret_key:
+    """Verify canonical SHA-256, HMAC-SHA256, and optional expiry in constant time."""
+    resolved_secret = _resolve_verification_secret(override, secret_key=secret_key, keyring=keyring)
+    if not resolved_secret:
         return False
     payload_bytes = _canonical_payload_bytes(
         schema_version=override.schema_version,
         vehicle_id=override.vehicle_id,
         created_utc=override.created_utc,
         deltas=override.deltas,
+        key_id=override.key_id,
+        expires_utc=override.expires_utc,
     )
     expected_sha256 = hashlib.sha256(payload_bytes).hexdigest()
-    expected_hmac = hmac.new(secret_key.encode("utf-8"), payload_bytes, hashlib.sha256).hexdigest()
+    expected_hmac = hmac.new(
+        resolved_secret.encode("utf-8"), payload_bytes, hashlib.sha256
+    ).hexdigest()
     sha_ok = hmac.compare_digest(override.payload_sha256, expected_sha256)
     hmac_ok = hmac.compare_digest(override.hmac_sha256, expected_hmac)
-    return sha_ok and hmac_ok
+    if not (sha_ok and hmac_ok):
+        return False
+    if check_expiry and is_override_expired(override, now_utc=now_utc):
+        return False
+    return True
+
+
+def _assert_override_valid(
+    override: SignedCalibrationOverride,
+    *,
+    secret_key: str | None = None,
+    keyring: OverrideKeyring | None = None,
+    now_utc: datetime | None = None,
+    check_expiry: bool = True,
+) -> None:
+    if keyring is not None and keyring.key_for(override.key_id) is None:
+        raise ValueError(f"unknown calibration override key_id: {override.key_id}")
+    if not verify_calibration_override(
+        override,
+        secret_key=secret_key,
+        keyring=keyring,
+        now_utc=now_utc,
+        check_expiry=False,
+    ):
+        raise ValueError("invalid calibration override signature")
+    if check_expiry and is_override_expired(override, now_utc=now_utc):
+        raise ValueError(f"calibration override has expired ({override.expires_utc})")
 
 
 def save_signed_override(
@@ -247,13 +294,21 @@ def save_signed_override(
 def load_signed_override(
     path: Path,
     *,
-    secret_key: str,
+    secret_key: str | None = None,
+    keyring: OverrideKeyring | None = None,
+    now_utc: datetime | None = None,
+    check_expiry: bool = True,
 ) -> SignedCalibrationOverride:
     """Read and cryptographically verify a signed calibration override from disk."""
     raw = read_json(path)
     override = SignedCalibrationOverride.model_validate(raw)
-    if not verify_calibration_override(override, secret_key=secret_key):
-        raise ValueError("invalid calibration override signature")
+    _assert_override_valid(
+        override,
+        secret_key=secret_key,
+        keyring=keyring,
+        now_utc=now_utc,
+        check_expiry=check_expiry,
+    )
     return override
 
 
@@ -261,11 +316,19 @@ def apply_signed_override_to_rig(
     rig: SurroundRig,
     override: SignedCalibrationOverride,
     *,
-    secret_key: str,
+    secret_key: str | None = None,
+    keyring: OverrideKeyring | None = None,
+    now_utc: datetime | None = None,
+    check_expiry: bool = True,
 ) -> SurroundRig:
     """Verify ``override`` and return a new rig with matching camera deltas applied."""
-    if not verify_calibration_override(override, secret_key=secret_key):
-        raise ValueError("invalid calibration override signature")
+    _assert_override_valid(
+        override,
+        secret_key=secret_key,
+        keyring=keyring,
+        now_utc=now_utc,
+        check_expiry=check_expiry,
+    )
     updated = [
         apply_rotation_delta(cam, override.deltas[cam.name.value])
         if cam.name.value in override.deltas
