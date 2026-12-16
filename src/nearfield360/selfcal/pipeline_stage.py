@@ -92,6 +92,19 @@ class CameraSelfCalSnapshot(BaseModel):
     icp_converged: bool
 
 
+class CrossViewRollbackResult(BaseModel):
+    """Audit record of a cross-view-guided automatic factory rollback check."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    triggered: bool
+    suspect_cameras: list[str]
+    rolled_back_cameras: list[str]
+    before_report: CrossViewConsistencyReport
+    after_report: CrossViewConsistencyReport
+    restored_consistency: bool
+
+
 class PipelineSelfCalReport(BaseModel):
     """Aggregate self-calibration telemetry emitted by ``nearfield360 pipeline run --selfcal``."""
 
@@ -108,9 +121,12 @@ class PipelineSelfCalReport(BaseModel):
     quarantined_camera_frames: int = Field(default=0, ge=0)
     override_loaded: bool = False
     override_vehicle_id: str | None = None
+    override_key_id: str | None = None
+    override_expires_utc: str | None = None
     override_applied_cameras: list[str] = Field(default_factory=list)
     override_saved_path: str | None = None
     crossview_report: CrossViewConsistencyReport | None = None
+    crossview_rollback: CrossViewRollbackResult | None = None
     history_deg: dict[str, list[float]]
     compensation_records: list[CompensationRecord]
 
@@ -149,6 +165,7 @@ class SurroundSelfCalStage:
         self._latest_estimates: dict[CameraId, CalibrationEstimate] = {}
         self._latest_snapshots: dict[CameraId, CameraSelfCalSnapshot] = {}
         self._last_crossview_report: CrossViewConsistencyReport | None = None
+        self._last_rollback_result: CrossViewRollbackResult | None = None
 
     @property
     def active_rig(self) -> SurroundRig | None:
@@ -338,9 +355,16 @@ class SurroundSelfCalStage:
             override_vehicle_id=(
                 None if self._initial_override is None else self._initial_override.vehicle_id
             ),
+            override_key_id=(
+                None if self._initial_override is None else self._initial_override.key_id
+            ),
+            override_expires_utc=(
+                None if self._initial_override is None else self._initial_override.expires_utc
+            ),
             override_applied_cameras=list(self._override_applied_cameras),
             override_saved_path=override_saved_path,
             crossview_report=self._last_crossview_report,
+            crossview_rollback=self._last_rollback_result,
             history_deg=history,
             compensation_records=records,
         )
