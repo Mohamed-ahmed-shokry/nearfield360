@@ -14,6 +14,7 @@ from nearfield360.selfcal.crossview import (
     CrossViewConsistencyReport,
     check_crossview_consistency,
     demo_four_camera_rig,
+    identify_inconsistent_cameras,
     synthesize_crossview_correspondences,
 )
 from nearfield360.selfcal.models import RotationDelta
@@ -102,3 +103,33 @@ def test_crossview_report_json_round_trip() -> None:
 
     restored = CrossViewConsistencyReport.model_validate_json(report.model_dump_json())
     assert restored == report
+
+
+def test_identify_inconsistent_cameras_isolates_single_multi_and_nominal() -> None:
+    rig = demo_four_camera_rig()
+
+    # Nominal rig -> empty list
+    clean_corr = synthesize_crossview_correspondences(rig, points_per_pair=12, pixel_noise_px=0.0)
+    clean_report = check_crossview_consistency(rig, clean_corr, threshold_m=0.15)
+    assert identify_inconsistent_cameras(clean_report) == []
+
+    # Empty report -> empty list
+    empty_report = check_crossview_consistency(rig, {}, threshold_m=0.15)
+    assert identify_inconsistent_cameras(empty_report) == []
+
+    # Single drifted camera (FV) -> isolated uniquely
+    fv_corr = synthesize_crossview_correspondences(
+        rig,
+        drifted_deltas={CameraId.FRONT: RotationDelta.from_degrees(pitch=1.5)},
+        points_per_pair=12,
+        pixel_noise_px=0.2,
+        seed=1,
+    )
+    fv_report = check_crossview_consistency(rig, fv_corr, threshold_m=0.15)
+    assert identify_inconsistent_cameras(fv_report) == [CameraId.FRONT]
+
+    # Single failed pair -> both participating cameras returned sorted
+    single_pair = check_crossview_consistency(
+        rig, {(CameraId.REAR, CameraId.MIRROR_LEFT): []}, threshold_m=0.15
+    )
+    assert identify_inconsistent_cameras(single_pair) == [CameraId.MIRROR_LEFT, CameraId.REAR]
