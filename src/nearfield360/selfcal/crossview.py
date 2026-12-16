@@ -137,6 +137,29 @@ def check_crossview_consistency(
     )
 
 
+def identify_inconsistent_cameras(report: CrossViewConsistencyReport) -> list[CameraId]:
+    """Isolate the camera(s) most responsible for failed cross-view pairs.
+
+    In a 4-camera surround ring, a single miscalibrated camera fails both of its
+    adjacent pairs (count=2) while its two neighbors each appear in only 1 failed
+    pair, isolating the offending camera deterministically.
+    """
+    if report.overall_consistent:
+        return []
+    failure_counts: dict[CameraId, int] = {}
+    for pair in report.pairs:
+        if not pair.consistent:
+            failure_counts[pair.camera_a] = failure_counts.get(pair.camera_a, 0) + 1
+            failure_counts[pair.camera_b] = failure_counts.get(pair.camera_b, 0) + 1
+    if not failure_counts:
+        return []
+    max_failures = max(failure_counts.values())
+    return sorted(
+        (cid for cid, count in failure_counts.items() if count == max_failures),
+        key=lambda cid: cid.value,
+    )
+
+
 def _z_rotation(degrees: float) -> np.ndarray:
     rad = math.radians(degrees)
     c, s = math.cos(rad), math.sin(rad)
