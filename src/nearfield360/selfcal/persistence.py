@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from nearfield360.data.woodscape import CameraId
 from nearfield360.geometry.rig import SurroundRig
@@ -18,6 +18,65 @@ from nearfield360.selfcal.models import RotationDelta
 from nearfield360.utils.artifacts import read_json, write_json
 
 OVERRIDE_SCHEMA_VERSION = "1.0"
+
+
+class OverrideKeyring(BaseModel):
+    """Multi-key HMAC store supporting zero-downtime calibration override key rotation."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    active_key_id: str = Field(..., min_length=1)
+    keys: dict[str, str] = Field(..., min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_keyring(self) -> OverrideKeyring:
+        for kid, secret in self.keys.items():
+            if not kid.strip():
+                raise ValueError("keyring key_id entries must be non-empty")
+            if not secret:
+                raise ValueError(f"keyring secret for key_id '{kid}' must be non-empty")
+        if self.active_key_id not in self.keys:
+            raise ValueError(f"active_key_id '{self.active_key_id}' is not present in keyring keys")
+        return self
+
+    @property
+    def active_secret(self) -> str:
+        """Return the secret material for ``active_key_id``."""
+        return self.keys[self.active_key_id]
+
+    def key_for(self, key_id: str | None) -> str | None:
+        """Look up secret material by ``key_id``, defaulting to ``active_key_id`` when None."""
+        resolved_id = self.active_key_id if key_id is None else key_id
+        return self.keys.get(resolved_id)
+
+    @classmethod
+    def from_cli_spec(
+        cls,
+        spec: str,
+        *,
+        active_key_id: str | None = None,
+    ) -> OverrideKeyring:
+        """Parse a comma-separated ``id=secret,id2=secret2`` keyring specification."""
+        entries: dict[str, str] = {}
+        order: list[str] = []
+        for raw_item in spec.split(","):
+            item = raw_item.strip()
+            if not item:
+                continue
+            if "=" not in item:
+                raise ValueError("keyring entries must have 'key_id=secret' format")
+            kid, secret = item.split("=", 1)
+            kid = kid.strip()
+            if not kid or not secret:
+                raise ValueError("keyring entries must have non-empty key_id and secret")
+            if kid in entries:
+                raise ValueError(f"duplicate key_id '{kid}' in keyring specification")
+            entries[kid] = secret
+            order.append(kid)
+        if not entries:
+            raise ValueError("keyring specification must contain at least one key_id=secret entry")
+        chosen_active = active_key_id or order[-1]
+        return cls(active_key_id=chosen_active, keys=entries)
 
 
 class SignedCalibrationOverride(BaseModel):
