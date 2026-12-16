@@ -175,9 +175,7 @@ def sign_calibration_override(
         if not resolved_key_id:
             raise ValueError("key_id must be a non-empty string when provided")
 
-    created_dt = (
-        datetime.now(UTC) if created_utc is None else _parse_utc_timestamp(created_utc)
-    )
+    created_dt = datetime.now(UTC) if created_utc is None else _parse_utc_timestamp(created_utc)
     timestamp = created_utc or created_dt.isoformat().replace("+00:00", "Z")
 
     resolved_expires = expires_utc
