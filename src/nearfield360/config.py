@@ -824,6 +824,9 @@ class SelfCalConfig(BaseModel):
     min_updates_to_apply: int = Field(default=3, ge=1, le=100)
     crossview_threshold_m: float = Field(default=0.15, gt=0.0, le=2.0, allow_inf_nan=False)
     default_vehicle_id: str = Field(default="VEH-NEARFIELD360", min_length=1)
+    override_ttl_hours: float = Field(default=720.0, gt=0.0, le=87600.0, allow_inf_nan=False)
+    default_key_id: str = Field(default="k1", min_length=1)
+    crossview_rollback_enabled: bool = Field(default=True)
 
     @model_validator(mode="after")
     def _gates_ordered(self) -> SelfCalConfig:
