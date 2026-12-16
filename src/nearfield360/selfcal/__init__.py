@@ -19,6 +19,7 @@ from nearfield360.selfcal.crossview import (
     CrossViewPairResult,
     check_crossview_consistency,
     demo_four_camera_rig,
+    identify_inconsistent_cameras,
     synthesize_crossview_correspondences,
 )
 from nearfield360.selfcal.estimator import ExtrinsicSelfCalibrator
@@ -43,15 +44,19 @@ from nearfield360.selfcal.models import (
 from nearfield360.selfcal.monitor import TRUSTED_STATUSES, DriftMonitor
 from nearfield360.selfcal.persistence import (
     OVERRIDE_SCHEMA_VERSION,
+    OverrideKeyring,
     SignedCalibrationOverride,
     apply_signed_override_to_rig,
+    is_override_expired,
     load_signed_override,
+    rotate_signed_override,
     save_signed_override,
     sign_calibration_override,
     verify_calibration_override,
 )
 from nearfield360.selfcal.pipeline_stage import (
     CameraSelfCalSnapshot,
+    CrossViewRollbackResult,
     DriftDiscountPolicy,
     PipelineSelfCalReport,
     SurroundSelfCalStage,
@@ -78,6 +83,7 @@ __all__ = [
     "CompensationRecord",
     "CrossViewConsistencyReport",
     "CrossViewPairResult",
+    "CrossViewRollbackResult",
     "DriftDiscountPolicy",
     "DriftMonitor",
     "DriftReport",
@@ -89,6 +95,7 @@ __all__ = [
     "ImageLandmarkCalibrator",
     "MaskExtractionResult",
     "NearestResult",
+    "OverrideKeyring",
     "PipelineSelfCalReport",
     "PolylineMap",
     "RotationDelta",
@@ -104,9 +111,12 @@ __all__ = [
     "demo_parking_aisle_map",
     "demo_parking_aisle_polylines",
     "extract_landmark_pixels",
+    "identify_inconsistent_cameras",
+    "is_override_expired",
     "load_signed_override",
     "render_selfcal_dashboard",
     "render_synthetic_semantic_mask",
+    "rotate_signed_override",
     "rotation_matrix",
     "save_signed_override",
     "sign_calibration_override",
