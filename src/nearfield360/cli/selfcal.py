@@ -830,7 +830,9 @@ def rotate(
     ] = None,
     ttl_hours: Annotated[
         float | None,
-        typer.Option("--ttl-hours", help="Optional new lifetime in hours for the rotated override."),
+        typer.Option(
+            "--ttl-hours", help="Optional new lifetime in hours for the rotated override."
+        ),
     ] = None,
     output: Annotated[
         Path | None,
