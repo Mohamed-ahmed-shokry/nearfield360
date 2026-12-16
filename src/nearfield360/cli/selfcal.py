@@ -34,7 +34,9 @@ from nearfield360.selfcal.mask_extractor import (
 from nearfield360.selfcal.models import CalibrationEstimate, RotationDelta
 from nearfield360.selfcal.monitor import DriftMonitor
 from nearfield360.selfcal.persistence import (
+    OverrideKeyring,
     load_signed_override,
+    rotate_signed_override,
     save_signed_override,
     sign_calibration_override,
     verify_calibration_override,
@@ -48,7 +50,7 @@ from nearfield360.selfcal.scene import (
 )
 from nearfield360.selfcal.synthetic import DEFAULT_CAMERA_ORIGIN, synthesize_observations
 from nearfield360.selfcal.viz import CAMERA_ORDER, render_selfcal_dashboard
-from nearfield360.utils.artifacts import write_json
+from nearfield360.utils.artifacts import ArtifactError, write_json
 
 selfcal_app = typer.Typer(
     help="Map-anchored online extrinsic self-calibration and camera drift monitoring.",
@@ -797,4 +799,75 @@ def persist(
         f"(vehicle={verified.vehicle_id}, camera={camera.value}, "
         f"sha256={verified.payload_sha256[:12]}..., hmac={verified.hmac_sha256[:12]}..., "
         "[green]VERIFIED[/green])"
+    )
+
+
+@selfcal_app.command("rotate")
+def rotate(
+    input_path: Annotated[
+        Path,
+        typer.Option(
+            "--input",
+            "-i",
+            resolve_path=True,
+            help="Existing signed calibration override JSON to verify and rotate.",
+        ),
+    ],
+    keyring_spec: Annotated[
+        str,
+        typer.Option(
+            "--keyring",
+            envvar="NEARFIELD360_SELFCAL_KEYRING",
+            help="Comma-separated 'key_id=secret' keyring containing old and new keys.",
+        ),
+    ],
+    active_key_id: Annotated[
+        str | None,
+        typer.Option(
+            "--active-key-id",
+            help="Target key_id in the keyring to re-sign with (defaults to last keyring entry).",
+        ),
+    ] = None,
+    ttl_hours: Annotated[
+        float | None,
+        typer.Option("--ttl-hours", help="Optional new lifetime in hours for the rotated override."),
+    ] = None,
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            "-o",
+            resolve_path=True,
+            help="Destination path for rotated override JSON (defaults to --input in place).",
+        ),
+    ] = None,
+    as_json: JsonOption = False,
+) -> None:
+    """Verify a signed calibration override against a keyring and re-sign with the active key."""
+    try:
+        keyring = OverrideKeyring.from_cli_spec(keyring_spec, active_key_id=active_key_id)
+        existing = load_signed_override(input_path, keyring=keyring)
+        rotated = rotate_signed_override(existing, keyring=keyring, ttl_hours=ttl_hours)
+        destination = output or input_path
+        save_signed_override(destination, rotated, overwrite=True)
+        verified = load_signed_override(destination, keyring=keyring)
+    except (ArtifactError, OSError, ValueError) as exc:
+        typer.secho(f"SelfCal rotate error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from None
+
+    payload: dict[str, Any] = {
+        "input_path": str(input_path),
+        "output_path": str(destination),
+        "previous_key_id": existing.key_id,
+        "active_key_id": verified.key_id,
+        "verified": True,
+        "override": verified.model_dump(mode="json"),
+    }
+    if as_json:
+        console.print_json(data=payload)
+        return
+    console.print(
+        f"Rotated override written to [bold]{destination}[/bold] "
+        f"(key_id: {existing.key_id or 'legacy'} -> {verified.key_id}, "
+        f"vehicle={verified.vehicle_id}, [green]VERIFIED[/green])"
     )
