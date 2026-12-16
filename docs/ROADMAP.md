@@ -2893,30 +2893,30 @@ Phase 55 wired HMAC-SHA256 signed calibration override persistence and cross-vie
 
 ### 5. Micro-Task Breakdown
 
-1. [ ] `docs(roadmap): define Phase 56 keyring rotation, expiry, and cross-view rollback scope`
-2. [ ] `feat(config): add override_ttl_hours, default_key_id, and crossview_rollback_enabled to SelfCalConfig`
-3. [ ] `chore(config): add Phase 56 selfcal lifecycle defaults to configs/default.yaml`
-4. [ ] `test(config): verify SelfCalConfig lifecycle and cross-view rollback fields`
-5. [ ] `feat(selfcal): add OverrideKeyring model with CLI spec parser`
-6. [ ] `feat(selfcal): add backwards-compatible key_id and expires_utc to SignedCalibrationOverride`
-7. [ ] `feat(selfcal): implement is_override_expired and TTL support in sign_calibration_override`
-8. [ ] `feat(selfcal): support keyring lookup and expiry enforcement in override verify/load/apply`
-9. [ ] `feat(selfcal): implement rotate_signed_override for active-key re-signing`
-10. [ ] `test(selfcal): verify OverrideKeyring, expiry fail-closed, and key rotation`
-11. [ ] `feat(selfcal): implement identify_inconsistent_cameras for cross-view culprit isolation`
-12. [ ] `test(selfcal): verify identify_inconsistent_cameras across single, multi, and nominal rigs`
-13. [ ] `feat(selfcal): add CrossViewRollbackResult and lifecycle fields to PipelineSelfCalReport`
-14. [ ] `feat(selfcal): support keyring, key_id, and ttl_hours in SurroundSelfCalStage.export_signed_override`
-15. [ ] `feat(selfcal): implement SurroundSelfCalStage.guard_crossview_or_rollback`
-16. [ ] `test(selfcal): verify stage keyring export and cross-view automatic rollback guard`
-17. [ ] `feat(selfcal): export Phase 56 keyring, expiry, and rollback symbols from package init`
-18. [ ] `feat(cli): add --key-id and --ttl-hours options to selfcal persist`
-19. [ ] `feat(cli): add nearfield360 selfcal rotate subcommand`
-20. [ ] `feat(cli): extend selfcal audit to 17 checks covering keyring rotation, expiry, and auto-rollback`
-21. [ ] `test(cli): verify selfcal persist lifecycle flags, selfcal rotate, and 17-check audit`
-22. [ ] `feat(pipeline): add selfcal keyring, key-id, ttl-hours, and crossview-rollback CLI options`
-23. [ ] `feat(pipeline): wire keyring verification, rotation-ready export, and cross-view auto-rollback`
-24. [ ] `test(pipeline): verify pipeline keyring round-trip, expired rejection, and cross-view rollback`
-25. [ ] `docs(readme): document Phase 56 keyring rotation, override TTL, and cross-view rollback`
-26. [ ] `docs(progress): record Phase 56 implementation, Decision Log, and quality gates`
-27. [ ] `docs(roadmap): mark Phase 56 micro-tasks and acceptance criteria completed`
+1. [x] `docs(roadmap): define Phase 56 keyring rotation, expiry, and cross-view rollback scope`
+2. [x] `feat(config): add override_ttl_hours, default_key_id, and crossview_rollback_enabled to SelfCalConfig`
+3. [x] `chore(config): add Phase 56 selfcal lifecycle defaults to configs/default.yaml`
+4. [x] `test(config): verify SelfCalConfig lifecycle and cross-view rollback fields`
+5. [x] `feat(selfcal): add OverrideKeyring model with CLI spec parser`
+6. [x] `feat(selfcal): add backwards-compatible key_id and expires_utc to SignedCalibrationOverride`
+7. [x] `feat(selfcal): implement is_override_expired and TTL support in sign_calibration_override`
+8. [x] `feat(selfcal): support keyring lookup and expiry enforcement in override verify/load/apply`
+9. [x] `feat(selfcal): implement rotate_signed_override for active-key re-signing`
+10. [x] `test(selfcal): verify OverrideKeyring, expiry fail-closed, and key rotation`
+11. [x] `feat(selfcal): implement identify_inconsistent_cameras for cross-view culprit isolation`
+12. [x] `test(selfcal): verify identify_inconsistent_cameras across single, multi, and nominal rigs`
+13. [x] `feat(selfcal): add CrossViewRollbackResult and lifecycle fields to PipelineSelfCalReport`
+14. [x] `feat(selfcal): support keyring, key_id, and ttl_hours in SurroundSelfCalStage.export_signed_override`
+15. [x] `feat(selfcal): implement SurroundSelfCalStage.guard_crossview_or_rollback`
+16. [x] `test(selfcal): verify stage keyring export and cross-view automatic rollback guard`
+17. [x] `feat(selfcal): export Phase 56 keyring, expiry, and rollback symbols from package init`
+18. [x] `feat(cli): add --key-id and --ttl-hours options to selfcal persist`
+19. [x] `feat(cli): add nearfield360 selfcal rotate subcommand`
+20. [x] `feat(cli): extend selfcal audit to 17 checks covering keyring rotation, expiry, and auto-rollback`
+21. [x] `test(cli): verify selfcal persist lifecycle flags, selfcal rotate, and 17-check audit`
+22. [x] `feat(pipeline): add selfcal keyring, key-id, ttl-hours, and crossview-rollback CLI options`
+23. [x] `feat(pipeline): wire keyring verification, rotation-ready export, and cross-view auto-rollback`
+24. [x] `test(pipeline): verify pipeline keyring round-trip, expired rejection, and cross-view rollback`
+25. [x] `docs(readme): document Phase 56 keyring rotation, override TTL, and cross-view rollback`
+26. [x] `docs(progress): record Phase 56 implementation, Decision Log, and quality gates`
+27. [x] `docs(roadmap): mark Phase 56 micro-tasks and acceptance criteria completed`
