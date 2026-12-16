@@ -334,3 +334,39 @@ def apply_signed_override_to_rig(
         for cam in rig
     ]
     return SurroundRig(updated)
+
+
+def rotate_signed_override(
+    override: SignedCalibrationOverride,
+    *,
+    keyring: OverrideKeyring,
+    ttl_hours: float | None = None,
+    expires_utc: str | None = None,
+    now_utc: datetime | None = None,
+    check_expiry: bool = True,
+) -> SignedCalibrationOverride:
+    """Verify ``override`` against ``keyring`` and re-sign it with ``keyring.active_key_id``."""
+    _assert_override_valid(
+        override,
+        keyring=keyring,
+        now_utc=now_utc,
+        check_expiry=check_expiry,
+    )
+    deltas = {CameraId(cam_key): delta for cam_key, delta in override.deltas.items()}
+    now_iso = (
+        None if now_utc is None else now_utc.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    )
+    resolved_expires = (
+        expires_utc
+        if expires_utc is not None
+        else (None if ttl_hours is not None else override.expires_utc)
+    )
+    return sign_calibration_override(
+        deltas,
+        vehicle_id=override.vehicle_id,
+        keyring=keyring,
+        key_id=keyring.active_key_id,
+        created_utc=now_iso,
+        expires_utc=resolved_expires,
+        ttl_hours=ttl_hours,
+    )
