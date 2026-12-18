@@ -63,6 +63,7 @@ from nearfield360.planning.models import ParkingTrajectoryPlan
 from nearfield360.planning.planner import ParkingTrajectoryPlanner
 from nearfield360.planning.viz import render_parking_plan_bev_overlay
 from nearfield360.selfcal import (
+    OverrideKeyring,
     SignedCalibrationOverride,
     SurroundSelfCalStage,
     demo_parking_aisle_map,
@@ -706,6 +707,28 @@ def run_pipeline(
             help="HMAC-SHA256 secret key for verifying/signing calibration overrides.",
         ),
     ] = None,
+    selfcal_keyring: Annotated[
+        str | None,
+        typer.Option(
+            "--selfcal-keyring",
+            envvar="NEARFIELD360_SELFCAL_KEYRING",
+            help="Comma-separated 'key_id=secret' keyring for override verification and rotation.",
+        ),
+    ] = None,
+    selfcal_key_id: Annotated[
+        str | None,
+        typer.Option(
+            "--selfcal-key-id",
+            help="Key identifier embedded when persisting signed overrides (or active keyring ID).",
+        ),
+    ] = None,
+    selfcal_ttl_hours: Annotated[
+        float | None,
+        typer.Option(
+            "--selfcal-ttl-hours",
+            help="Optional lifetime in hours for persisted signed calibration overrides.",
+        ),
+    ] = None,
     selfcal_vehicle_id: Annotated[
         str | None,
         typer.Option(
@@ -720,10 +743,19 @@ def run_pipeline(
             help="Run multi-camera cross-view extrinsic consistency audit on the active rig.",
         ),
     ] = False,
+    selfcal_crossview_rollback: Annotated[
+        bool,
+        typer.Option(
+            "--selfcal-crossview-rollback/--no-selfcal-crossview-rollback",
+            help="Automatically roll back suspect compensated cameras if cross-view audit fails.",
+        ),
+    ] = False,
 ) -> None:
     """Run health, occupancy fusion, tracking, and risk over complete four-camera frames."""
     config = get_state(context).config
 
+    if selfcal_crossview_rollback:
+        selfcal_crossview = True
     if selfcal_override is not None or selfcal_save_override is not None or selfcal_crossview:
         selfcal = True
 
@@ -773,10 +805,20 @@ def run_pipeline(
     tracking_ms = 0.0
     selfcal_ms = 0.0
     loaded_override: SignedCalibrationOverride | None = None
+    resolved_keyring: OverrideKeyring | None = None
+    if selfcal_keyring:
+        try:
+            resolved_keyring = OverrideKeyring.from_cli_spec(
+                selfcal_keyring, active_key_id=selfcal_key_id
+            )
+        except ValueError as exc:
+            typer.secho(f"SelfCal keyring error: {exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
     if selfcal_override is not None or selfcal_save_override is not None:
-        if not selfcal_key:
+        if not selfcal_key and resolved_keyring is None:
             typer.secho(
-                "SelfCal error: --selfcal-key (or NEARFIELD360_SELFCAL_KEY) is required "
+                "SelfCal error: --selfcal-key (NEARFIELD360_SELFCAL_KEY) or "
+                "--selfcal-keyring (NEARFIELD360_SELFCAL_KEYRING) is required "
                 "when using --selfcal-override or --selfcal-save-override.",
                 fg=typer.colors.RED,
                 err=True,
@@ -784,7 +826,11 @@ def run_pipeline(
             raise typer.Exit(code=1)
         if selfcal_override is not None:
             try:
-                loaded_override = load_signed_override(selfcal_override, secret_key=selfcal_key)
+                loaded_override = load_signed_override(
+                    selfcal_override,
+                    secret_key=selfcal_key,
+                    keyring=resolved_keyring,
+                )
             except (ArtifactError, OSError, ValueError) as exc:
                 typer.secho(f"SelfCal override error: {exc}", fg=typer.colors.RED, err=True)
                 raise typer.Exit(code=1) from None
@@ -903,14 +949,22 @@ def run_pipeline(
     if selfcal_stage is not None:
         if selfcal_crossview and selfcal_stage.active_rig is not None:
             t_cv = time.perf_counter()
-            selfcal_stage.audit_crossview()
+            if selfcal_crossview_rollback:
+                selfcal_stage.guard_crossview_or_rollback()
+            else:
+                selfcal_stage.audit_crossview()
             selfcal_ms += (time.perf_counter() - t_cv) * 1000.0
         saved_override_str: str | None = None
-        if selfcal_save_override is not None and selfcal_key is not None:
+        if selfcal_save_override is not None and (
+            selfcal_key is not None or resolved_keyring is not None
+        ):
             try:
                 exported_override = selfcal_stage.export_signed_override(
                     secret_key=selfcal_key,
+                    keyring=resolved_keyring,
+                    key_id=selfcal_key_id,
                     vehicle_id=selfcal_vehicle_id,
+                    ttl_hours=selfcal_ttl_hours,
                 )
                 save_signed_override(
                     selfcal_save_override,

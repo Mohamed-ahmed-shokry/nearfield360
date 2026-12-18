@@ -21,6 +21,7 @@ from nearfield360.selfcal.crossview import (
 from nearfield360.selfcal.mask_extractor import render_synthetic_semantic_mask
 from nearfield360.selfcal.models import DriftStatus, RotationDelta
 from nearfield360.selfcal.persistence import (
+    OverrideKeyring,
     sign_calibration_override,
     verify_calibration_override,
 )
@@ -236,3 +237,99 @@ def test_stage_audit_crossview_detects_drift_and_recovers_after_compensation() -
     partial_report = single_stage.audit_crossview()
     assert partial_report.pairs == []
     assert partial_report.overall_consistent is False
+
+
+def test_stage_keyring_export_and_lifecycle_summary() -> None:
+    cfg = SelfCalConfig(min_updates_to_apply=3)
+    rig = demo_four_camera_rig()
+    polylines = demo_parking_aisle_polylines()
+    drift = RotationDelta.from_degrees(pitch=1.2)
+
+    ring_v1 = OverrideKeyring(active_key_id="k1", keys={"k1": "stage-key-material-v1"})
+    ring_v2 = OverrideKeyring(
+        active_key_id="k2",
+        keys={"k1": "stage-key-material-v1", "k2": "stage-key-material-v2"},
+    )
+    initial = sign_calibration_override(
+        {CameraId.FRONT: drift},
+        vehicle_id="VEH-KEYRING-01",
+        keyring=ring_v1,
+        created_utc="2026-12-16T00:00:00Z",
+        ttl_hours=24.0,
+    )
+    stage = SurroundSelfCalStage(demo_parking_aisle_map(), cfg, initial_override=initial)
+    masks = {
+        cam.name: render_synthetic_semantic_mask(
+            cam,
+            polylines,
+            drift if cam.name is CameraId.FRONT else RotationDelta(),
+            line_thickness_px=3,
+            seed=0,
+        )
+        for cam in rig
+    }
+    stage.process_frame(rig, masks)
+
+    summary = stage.summary()
+    assert summary.override_key_id == "k1"
+    assert summary.override_expires_utc == "2026-12-17T00:00:00Z"
+
+    exported = stage.export_signed_override(
+        keyring=ring_v2,
+        vehicle_id="VEH-KEYRING-01",
+        created_utc="2026-12-16T01:00:00Z",
+        ttl_hours=48.0,
+    )
+    assert exported.key_id == "k2"
+    assert exported.expires_utc == "2026-12-18T01:00:00Z"
+    assert verify_calibration_override(exported, keyring=ring_v2, check_expiry=False)
+
+
+def test_stage_guard_crossview_or_rollback_restores_consistency_on_bad_override() -> None:
+    cfg = SelfCalConfig(min_updates_to_apply=3, crossview_rollback_enabled=True)
+    rig = demo_four_camera_rig()
+    polylines = demo_parking_aisle_polylines()
+    rollback_material = "stage-rollback-test-material"
+    bad_override = sign_calibration_override(
+        {CameraId.FRONT: RotationDelta.from_degrees(pitch=1.5)},
+        vehicle_id="VEH-ROLLBACK-01",
+        secret_key=rollback_material,
+    )
+    stage = SurroundSelfCalStage(demo_parking_aisle_map(), cfg, initial_override=bad_override)
+    # True cameras have zero drift, so the bad FV override creates cross-view inconsistency
+    clean_masks = {
+        cam.name: render_synthetic_semantic_mask(
+            cam, polylines, RotationDelta(), line_thickness_px=3, seed=0
+        )
+        for cam in rig
+    }
+    stage.process_frame(rig, clean_masks)
+
+    result = stage.guard_crossview_or_rollback()
+    assert result.triggered is True
+    assert result.suspect_cameras == ["FV"]
+    assert result.rolled_back_cameras == ["FV"]
+    assert result.before_report.overall_consistent is False
+    assert result.after_report.overall_consistent is True
+    assert result.restored_consistency is True
+
+    summary = stage.summary()
+    assert summary.crossview_rollback == result
+    assert summary.compensated_cameras == []
+    assert summary.cameras["FV"].last_decision is CompensationDecision.ROLLED_BACK
+
+    # Calling again when already consistent is a no-op
+    noop = stage.guard_crossview_or_rollback()
+    assert noop.triggered is False
+    assert noop.restored_consistency is True
+
+    # Disabled rollback guard reports inconsistency without rolling back
+    disabled_cfg = SelfCalConfig(min_updates_to_apply=3, crossview_rollback_enabled=False)
+    disabled_stage = SurroundSelfCalStage(
+        demo_parking_aisle_map(), disabled_cfg, initial_override=bad_override
+    )
+    disabled_stage.process_frame(rig, clean_masks)
+    disabled_res = disabled_stage.guard_crossview_or_rollback()
+    assert disabled_res.triggered is False
+    assert disabled_res.rolled_back_cameras == []
+    assert disabled_res.restored_consistency is False

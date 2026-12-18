@@ -1778,3 +1778,19 @@ def test_selfcal_crossview_and_vehicle_id_defaults_and_bounds() -> None:
         SelfCalConfig(crossview_threshold_m=2.5)
     with pytest.raises(ValidationError):
         SelfCalConfig(default_vehicle_id="")
+
+
+def test_selfcal_lifecycle_and_rollback_defaults_and_bounds() -> None:
+    from nearfield360.config import SelfCalConfig
+
+    cfg = load_config().selfcal
+    assert cfg.override_ttl_hours == 720.0
+    assert cfg.default_key_id == "k1"
+    assert cfg.crossview_rollback_enabled is True
+
+    with pytest.raises(ValidationError):
+        SelfCalConfig(override_ttl_hours=0.0)
+    with pytest.raises(ValidationError):
+        SelfCalConfig(override_ttl_hours=90000.0)
+    with pytest.raises(ValidationError):
+        SelfCalConfig(default_key_id="")

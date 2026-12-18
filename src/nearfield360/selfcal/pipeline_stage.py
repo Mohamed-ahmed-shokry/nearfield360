@@ -25,6 +25,7 @@ from nearfield360.selfcal.crossview import (
     ADJACENT_CAMERA_PAIRS,
     CrossViewConsistencyReport,
     check_crossview_consistency,
+    identify_inconsistent_cameras,
     synthesize_crossview_correspondences,
 )
 from nearfield360.selfcal.icp import ImageLandmarkCalibrator
@@ -32,6 +33,7 @@ from nearfield360.selfcal.mask_extractor import extract_landmark_pixels
 from nearfield360.selfcal.models import CalibrationEstimate, DriftStatus, RotationDelta
 from nearfield360.selfcal.monitor import DriftMonitor
 from nearfield360.selfcal.persistence import (
+    OverrideKeyring,
     SignedCalibrationOverride,
     sign_calibration_override,
 )
@@ -92,6 +94,19 @@ class CameraSelfCalSnapshot(BaseModel):
     icp_converged: bool
 
 
+class CrossViewRollbackResult(BaseModel):
+    """Audit record of a cross-view-guided automatic factory rollback check."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    triggered: bool
+    suspect_cameras: list[str]
+    rolled_back_cameras: list[str]
+    before_report: CrossViewConsistencyReport
+    after_report: CrossViewConsistencyReport
+    restored_consistency: bool
+
+
 class PipelineSelfCalReport(BaseModel):
     """Aggregate self-calibration telemetry emitted by ``nearfield360 pipeline run --selfcal``."""
 
@@ -108,9 +123,12 @@ class PipelineSelfCalReport(BaseModel):
     quarantined_camera_frames: int = Field(default=0, ge=0)
     override_loaded: bool = False
     override_vehicle_id: str | None = None
+    override_key_id: str | None = None
+    override_expires_utc: str | None = None
     override_applied_cameras: list[str] = Field(default_factory=list)
     override_saved_path: str | None = None
     crossview_report: CrossViewConsistencyReport | None = None
+    crossview_rollback: CrossViewRollbackResult | None = None
     history_deg: dict[str, list[float]]
     compensation_records: list[CompensationRecord]
 
@@ -149,6 +167,7 @@ class SurroundSelfCalStage:
         self._latest_estimates: dict[CameraId, CalibrationEstimate] = {}
         self._latest_snapshots: dict[CameraId, CameraSelfCalSnapshot] = {}
         self._last_crossview_report: CrossViewConsistencyReport | None = None
+        self._last_rollback_result: CrossViewRollbackResult | None = None
 
     @property
     def active_rig(self) -> SurroundRig | None:
@@ -233,9 +252,13 @@ class SurroundSelfCalStage:
     def export_signed_override(
         self,
         *,
-        secret_key: str,
+        secret_key: str | None = None,
+        keyring: OverrideKeyring | None = None,
+        key_id: str | None = None,
         vehicle_id: str | None = None,
         created_utc: str | None = None,
+        expires_utc: str | None = None,
+        ttl_hours: float | None = None,
     ) -> SignedCalibrationOverride:
         """Sign currently active non-zero per-camera compensation deltas with HMAC-SHA256."""
         deltas: dict[CameraId, RotationDelta] = {}
@@ -249,7 +272,11 @@ class SurroundSelfCalStage:
             deltas,
             vehicle_id=vehicle_id or self.config.default_vehicle_id,
             secret_key=secret_key,
+            keyring=keyring,
+            key_id=key_id,
             created_utc=created_utc,
+            expires_utc=expires_utc,
+            ttl_hours=ttl_hours,
         )
 
     def audit_crossview(
@@ -304,6 +331,82 @@ class SurroundSelfCalStage:
         self._last_crossview_report = report
         return report
 
+    def guard_crossview_or_rollback(
+        self,
+        pair_correspondences: Mapping[
+            tuple[CameraId, CameraId],
+            Sequence[tuple[tuple[float, float], tuple[float, float]]],
+        ]
+        | None = None,
+        *,
+        threshold_m: float | None = None,
+    ) -> CrossViewRollbackResult:
+        """Audit cross-view consistency and roll back suspect compensated cameras on failure."""
+        before_report = self.audit_crossview(pair_correspondences, threshold_m=threshold_m)
+        if before_report.overall_consistent or not self.config.crossview_rollback_enabled:
+            result = CrossViewRollbackResult(
+                triggered=False,
+                suspect_cameras=[],
+                rolled_back_cameras=[],
+                before_report=before_report,
+                after_report=before_report,
+                restored_consistency=before_report.overall_consistent,
+            )
+            self._last_rollback_result = result
+            return result
+
+        if self._manager is None:  # pragma: no cover - guarded by audit_crossview
+            raise RuntimeError("guard_crossview_or_rollback requires a processed frame")
+        suspects = identify_inconsistent_cameras(before_report)
+        targets = [cid for cid in suspects if self._manager.applied_delta(cid) != RotationDelta()]
+        if not targets:
+            failed_cams = sorted(
+                {
+                    cid
+                    for pair in before_report.pairs
+                    if not pair.consistent
+                    for cid in (pair.camera_a, pair.camera_b)
+                },
+                key=lambda c: c.value,
+            )
+            targets = [
+                cid for cid in failed_cams if self._manager.applied_delta(cid) != RotationDelta()
+            ]
+
+        reason = (
+            f"cross-view consistency rollback (worst_rms={before_report.worst_rms_m:.3f}m"
+            f" > {before_report.threshold_m:.3f}m)"
+        )
+        for cid in targets:
+            self._manager.rollback(cid, reason=reason)
+            snap = self._latest_snapshots.get(cid)
+            if snap is not None:
+                self._latest_snapshots[cid] = snap.model_copy(
+                    update={
+                        "compensated": False,
+                        "last_decision": CompensationDecision.ROLLED_BACK,
+                        "evidence_weight": self.discount_policy.weight_for(
+                            snap.status, compensated=False
+                        ),
+                    }
+                )
+
+        after_report = (
+            self.audit_crossview(pair_correspondences, threshold_m=threshold_m)
+            if targets
+            else before_report
+        )
+        result = CrossViewRollbackResult(
+            triggered=bool(targets),
+            suspect_cameras=[cid.value for cid in suspects],
+            rolled_back_cameras=[cid.value for cid in targets],
+            before_report=before_report,
+            after_report=after_report,
+            restored_consistency=after_report.overall_consistent,
+        )
+        self._last_rollback_result = result
+        return result
+
     def summary(
         self,
         *,
@@ -338,9 +441,16 @@ class SurroundSelfCalStage:
             override_vehicle_id=(
                 None if self._initial_override is None else self._initial_override.vehicle_id
             ),
+            override_key_id=(
+                None if self._initial_override is None else self._initial_override.key_id
+            ),
+            override_expires_utc=(
+                None if self._initial_override is None else self._initial_override.expires_utc
+            ),
             override_applied_cameras=list(self._override_applied_cameras),
             override_saved_path=override_saved_path,
             crossview_report=self._last_crossview_report,
+            crossview_rollback=self._last_rollback_result,
             history_deg=history,
             compensation_records=records,
         )
