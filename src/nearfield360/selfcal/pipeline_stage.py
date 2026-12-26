@@ -129,6 +129,9 @@ class PipelineSelfCalReport(BaseModel):
     override_saved_path: str | None = None
     crossview_report: CrossViewConsistencyReport | None = None
     crossview_rollback: CrossViewRollbackResult | None = None
+    revocation_checked: bool = False
+    ledger_entries_appended: int = Field(default=0, ge=0)
+    ledger_tip_hash: str | None = None
     history_deg: dict[str, list[float]]
     compensation_records: list[CompensationRecord]
 
