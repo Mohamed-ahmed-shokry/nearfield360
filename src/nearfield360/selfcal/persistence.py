@@ -16,6 +16,7 @@ from nearfield360.data.woodscape import CameraId
 from nearfield360.geometry.rig import SurroundRig
 from nearfield360.selfcal.compensation import apply_rotation_delta
 from nearfield360.selfcal.models import RotationDelta
+from nearfield360.selfcal.revocation import SignedRevocationList, is_override_revoked
 from nearfield360.utils.artifacts import read_json, write_json
 
 OVERRIDE_SCHEMA_VERSION = "1.0"
@@ -232,8 +233,9 @@ def verify_calibration_override(
     keyring: OverrideKeyring | None = None,
     now_utc: datetime | None = None,
     check_expiry: bool = True,
+    revocation_list: SignedRevocationList | None = None,
 ) -> bool:
-    """Verify canonical SHA-256, HMAC-SHA256, and optional expiry in constant time."""
+    """Verify canonical SHA-256, HMAC-SHA256, expiry, and revocation status in constant time."""
     resolved_secret = _resolve_verification_secret(override, secret_key=secret_key, keyring=keyring)
     if not resolved_secret:
         return False
@@ -253,7 +255,13 @@ def verify_calibration_override(
     hmac_ok = hmac.compare_digest(override.hmac_sha256, expected_hmac)
     if not (sha_ok and hmac_ok):
         return False
-    return not (check_expiry and is_override_expired(override, now_utc=now_utc))
+    if check_expiry and is_override_expired(override, now_utc=now_utc):
+        return False
+    if revocation_list is not None:
+        revoked, _ = is_override_revoked(override, revocation_list)
+        if revoked:
+            return False
+    return True
 
 
 def _assert_override_valid(
@@ -263,6 +271,7 @@ def _assert_override_valid(
     keyring: OverrideKeyring | None = None,
     now_utc: datetime | None = None,
     check_expiry: bool = True,
+    revocation_list: SignedRevocationList | None = None,
 ) -> None:
     if keyring is not None and keyring.key_for(override.key_id) is None:
         raise ValueError(f"unknown calibration override key_id: {override.key_id}")
@@ -276,6 +285,10 @@ def _assert_override_valid(
         raise ValueError("invalid calibration override signature")
     if check_expiry and is_override_expired(override, now_utc=now_utc):
         raise ValueError(f"calibration override has expired ({override.expires_utc})")
+    if revocation_list is not None:
+        revoked, reason = is_override_revoked(override, revocation_list)
+        if revoked:
+            raise ValueError(f"calibration override has been revoked ({reason})")
 
 
 def save_signed_override(
@@ -296,6 +309,7 @@ def load_signed_override(
     keyring: OverrideKeyring | None = None,
     now_utc: datetime | None = None,
     check_expiry: bool = True,
+    revocation_list: SignedRevocationList | None = None,
 ) -> SignedCalibrationOverride:
     """Read and cryptographically verify a signed calibration override from disk."""
     raw = read_json(path)
@@ -306,6 +320,7 @@ def load_signed_override(
         keyring=keyring,
         now_utc=now_utc,
         check_expiry=check_expiry,
+        revocation_list=revocation_list,
     )
     return override
 
@@ -318,6 +333,7 @@ def apply_signed_override_to_rig(
     keyring: OverrideKeyring | None = None,
     now_utc: datetime | None = None,
     check_expiry: bool = True,
+    revocation_list: SignedRevocationList | None = None,
 ) -> SurroundRig:
     """Verify ``override`` and return a new rig with matching camera deltas applied."""
     _assert_override_valid(
@@ -326,6 +342,7 @@ def apply_signed_override_to_rig(
         keyring=keyring,
         now_utc=now_utc,
         check_expiry=check_expiry,
+        revocation_list=revocation_list,
     )
     updated = [
         apply_rotation_delta(cam, override.deltas[cam.name.value])
@@ -344,6 +361,7 @@ def rotate_signed_override(
     expires_utc: str | None = None,
     now_utc: datetime | None = None,
     check_expiry: bool = True,
+    revocation_list: SignedRevocationList | None = None,
 ) -> SignedCalibrationOverride:
     """Verify ``override`` against ``keyring`` and re-sign it with ``keyring.active_key_id``."""
     _assert_override_valid(
@@ -351,6 +369,7 @@ def rotate_signed_override(
         keyring=keyring,
         now_utc=now_utc,
         check_expiry=check_expiry,
+        revocation_list=revocation_list,
     )
     deltas = {CameraId(cam_key): delta for cam_key, delta in override.deltas.items()}
     now_iso = (
