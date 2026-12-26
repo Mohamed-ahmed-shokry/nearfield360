@@ -28,7 +28,11 @@ from nearfield360.selfcal.crossview import (
 )
 from nearfield360.selfcal.estimator import ExtrinsicSelfCalibrator
 from nearfield360.selfcal.icp import ImageLandmarkCalibrator
-from nearfield360.selfcal.ledger import CalibrationAuditLedger
+from nearfield360.selfcal.ledger import (
+    CalibrationAuditLedger,
+    LedgerEventType,
+    verify_ledger_entries,
+)
 from nearfield360.selfcal.mask_extractor import (
     extract_landmark_pixels,
     render_synthetic_semantic_mask,
@@ -51,6 +55,7 @@ from nearfield360.selfcal.revocation import (
     load_revocation_list,
     save_revocation_list,
     sign_revocation_list,
+    verify_revocation_list,
 )
 from nearfield360.selfcal.scene import (
     demo_fisheye_camera,
@@ -663,6 +668,54 @@ def selfcal_audit(
     auto_rollback_ok = (
         rb_res.triggered and rb_res.rolled_back_cameras == ["FV"] and rb_res.restored_consistency
     )
+    audit_crl = sign_revocation_list(
+        [
+            RevocationEntry(
+                target_type=RevocationTargetType.OVERRIDE_SHA256,
+                target_value=k1_override.payload_sha256,
+                reason="audit revocation check",
+                revoked_utc="2026-12-16T01:30:00Z",
+            )
+        ],
+        keyring=audit_ring,
+    )
+    tampered_crl = audit_crl.model_copy(update={"issuer": "TAMPERED-ISSUER"})
+    crl_ok = (
+        verify_revocation_list(audit_crl, keyring=audit_ring)
+        and not verify_revocation_list(tampered_crl, keyring=audit_ring)
+        and not verify_calibration_override(
+            k1_override,
+            keyring=audit_ring,
+            now_utc=datetime(2026, 12, 16, 2, 0, tzinfo=UTC),
+            revocation_list=audit_crl,
+        )
+        and verify_calibration_override(
+            k2_override,
+            keyring=audit_ring,
+            now_utc=datetime(2026, 12, 16, 2, 0, tzinfo=UTC),
+            revocation_list=audit_crl,
+        )
+    )
+    audit_ledger = CalibrationAuditLedger(max_entries=cfg.ledger_max_entries)
+    e0 = audit_ledger.append(
+        vehicle_id="AVP-AUDIT-001",
+        event_type=LedgerEventType.PRELOADED,
+        key_id="k1",
+        override_sha256=k1_override.payload_sha256,
+        cameras=["FV"],
+        detail="audit preload",
+    )
+    e1 = audit_ledger.append(
+        vehicle_id="AVP-AUDIT-001",
+        event_type=LedgerEventType.EXPORTED,
+        key_id="k2",
+        override_sha256=k2_override.payload_sha256,
+        cameras=["FV"],
+        detail="audit export",
+    )
+    ledger_ok = audit_ledger.verify().valid and (
+        not verify_ledger_entries([e0.model_copy(update={"detail": "tampered"}), e1]).valid
+    )
     checks = [
         (
             "Drift thresholds strictly ordered",
@@ -707,6 +760,14 @@ def selfcal_audit(
         (
             "Cross-view auto-rollback guard isolates and reverts faulty camera override",
             auto_rollback_ok,
+        ),
+        (
+            "Signed revocation list rejects revoked overrides and tampered CRLs",
+            crl_ok,
+        ),
+        (
+            "Hash-chained calibration audit ledger verifies valid chain and detects tampering",
+            ledger_ok,
         ),
     ]
     compliant = all(passed for _, passed in checks)
