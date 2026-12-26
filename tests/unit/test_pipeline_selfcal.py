@@ -571,3 +571,124 @@ def test_pipeline_run_selfcal_keyring_round_trip_and_expired_rejection(tmp_path:
         ],
     )
     assert res_bad_ring.exit_code == 1
+
+
+def test_pipeline_run_selfcal_revocation_list_and_audit_ledger(tmp_path: Path) -> None:
+    from nearfield360.selfcal import (
+        CalibrationAuditLedger,
+        RevocationEntry,
+        RevocationTargetType,
+        append_revocation_entry,
+        save_revocation_list,
+        sign_revocation_list,
+    )
+
+    dataset = tmp_path / "crl_ledger_dataset"
+    _write_four_camera_frame(dataset, "00001")
+
+    k1_material = "pipeline-crl-hmac-k1"
+    keyring_spec = f"k1={k1_material}"
+    ov_path = tmp_path / "ov_k1.json"
+    signed_ov = sign_calibration_override(
+        {CameraId.FRONT: RotationDelta.from_degrees(pitch=0.6)},
+        vehicle_id="VEH-CRL-LEDGER",
+        secret_key=k1_material,
+        key_id="k1",
+    )
+    save_signed_override(ov_path, signed_ov)
+
+    crl_path = tmp_path / "crl.json"
+    clean_crl = sign_revocation_list([], secret_key=k1_material, key_id="k1")
+    save_revocation_list(crl_path, clean_crl, overwrite=True)
+
+    ledger_path = tmp_path / "selfcal_ledger.json"
+    saved_ov_path = tmp_path / "exported_ov.json"
+    out_ok = tmp_path / "out_ok.json"
+    res_ok = runner.invoke(
+        app,
+        [
+            "pipeline",
+            "run",
+            "--root",
+            str(dataset),
+            "--output",
+            str(out_ok),
+            "--selfcal-override",
+            str(ov_path),
+            "--selfcal-save-override",
+            str(saved_ov_path),
+            "--selfcal-keyring",
+            keyring_spec,
+            "--selfcal-revocation-list",
+            str(crl_path),
+            "--selfcal-ledger",
+            str(ledger_path),
+        ],
+    )
+    assert res_ok.exit_code == 0, res_ok.stdout
+    payload = read_json(out_ok)
+    assert payload["selfcal"]["revocation_checked"] is True
+    assert payload["selfcal"]["ledger_entries_appended"] == 2
+    ledger = CalibrationAuditLedger.load(ledger_path)
+    assert ledger.verify().valid is True
+    assert payload["selfcal"]["ledger_tip_hash"] == ledger.tip_hash
+    assert [e.event_type.value for e in ledger.entries] == ["PRELOADED", "EXPORTED"]
+
+    # Revoke the override digest -> pipeline fails closed and logs REVOKED_REJECTED
+    revoked_crl = append_revocation_entry(
+        clean_crl,
+        RevocationEntry(
+            target_type=RevocationTargetType.OVERRIDE_SHA256,
+            target_value=signed_ov.payload_sha256,
+            reason="field recall",
+            revoked_utc="2026-12-26T12:00:00Z",
+        ),
+        secret_key=k1_material,
+        key_id="k1",
+    )
+    save_revocation_list(crl_path, revoked_crl, overwrite=True)
+    out_revoked = tmp_path / "out_revoked.json"
+    res_rev = runner.invoke(
+        app,
+        [
+            "pipeline",
+            "run",
+            "--root",
+            str(dataset),
+            "--output",
+            str(out_revoked),
+            "--selfcal-override",
+            str(ov_path),
+            "--selfcal-keyring",
+            keyring_spec,
+            "--selfcal-revocation-list",
+            str(crl_path),
+            "--selfcal-ledger",
+            str(ledger_path),
+        ],
+    )
+    assert res_rev.exit_code == 1
+    assert not out_revoked.exists()
+    ledger_after = CalibrationAuditLedger.load(ledger_path)
+    assert ledger_after.verify().valid is True
+    assert len(ledger_after.entries) == 3
+    assert ledger_after.entries[-1].event_type.value == "REVOKED_REJECTED"
+
+    # Tampered ledger fails closed before pipeline runs
+    raw_ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+    raw_ledger["entries"][0]["detail"] = "tampered entry"
+    ledger_path.write_text(json.dumps(raw_ledger), encoding="utf-8")
+    res_tampered = runner.invoke(
+        app,
+        [
+            "pipeline",
+            "run",
+            "--root",
+            str(dataset),
+            "--output",
+            str(tmp_path / "out_tampered.json"),
+            "--selfcal-ledger",
+            str(ledger_path),
+        ],
+    )
+    assert res_tampered.exit_code == 1
