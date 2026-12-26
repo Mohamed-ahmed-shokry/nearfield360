@@ -28,6 +28,7 @@ from nearfield360.selfcal.crossview import (
 )
 from nearfield360.selfcal.estimator import ExtrinsicSelfCalibrator
 from nearfield360.selfcal.icp import ImageLandmarkCalibrator
+from nearfield360.selfcal.ledger import CalibrationAuditLedger
 from nearfield360.selfcal.mask_extractor import (
     extract_landmark_pixels,
     render_synthetic_semantic_mask,
@@ -1076,3 +1077,42 @@ def revoke(
         f"Signed revocation list written to [bold]{output}[/bold] "
         f"(entries={len(verified.entries)}, issuer={verified.issuer}, [green]VERIFIED[/green])"
     )
+
+
+@selfcal_app.command("ledger-verify")
+def ledger_verify(
+    input_path: Annotated[
+        Path,
+        typer.Option(
+            "--input",
+            "-i",
+            resolve_path=True,
+            help="Path to the hash-chained calibration audit ledger JSON file.",
+        ),
+    ],
+    as_json: JsonOption = False,
+) -> None:
+    """Verify cryptographic SHA-256 hash-chain integrity of a calibration audit ledger."""
+    try:
+        ledger = CalibrationAuditLedger.load(input_path, require_valid=False)
+    except (ArtifactError, OSError, ValueError) as exc:
+        typer.secho(f"SelfCal ledger error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from None
+
+    result = ledger.verify()
+    payload: dict[str, Any] = {
+        "input_path": str(input_path),
+        **result.model_dump(mode="json"),
+    }
+    if as_json:
+        console.print_json(data=payload)
+    else:
+        status_label = "[green]VALID[/green]" if result.valid else "[red]TAMPERED[/red]"
+        console.print(
+            f"Calibration Audit Ledger ({input_path}): {status_label} "
+            f"(entries={result.entry_count}, tip={(result.tip_hash or 'genesis')[:12]}...)"
+        )
+        if not result.valid and result.reason:
+            console.print(f"  Failure at seq={result.first_broken_seq}: {result.reason}")
+    if not result.valid:
+        raise typer.Exit(code=1)
