@@ -114,7 +114,7 @@ def test_cli_selfcal_audit_is_compliant(as_json: bool, tmp_path: Path) -> None:
     assert res.exit_code == 0
     saved = json.loads((tmp_path / "audit.json").read_text(encoding="utf-8"))
     assert saved["compliant"] is True
-    assert saved["passed_checks"] == saved["total_checks"] == 17
+    assert saved["passed_checks"] == saved["total_checks"] == 19
     assert ("COMPLIANT" in res.stdout) or as_json
 
 
@@ -383,3 +383,104 @@ def test_cli_selfcal_persist_lifecycle_and_rotate(tmp_path: Path) -> None:
         ],
     )
     assert bad.exit_code == 1
+
+
+def test_cli_selfcal_revoke_and_ledger_verify(tmp_path: Path) -> None:
+    from nearfield360.selfcal import CalibrationAuditLedger, LedgerEventType
+
+    ov_file = tmp_path / "ov.json"
+    crl_file = tmp_path / "crl.json"
+    key_v1 = "cli-crl-test-key-v1"
+    key_v2 = "cli-crl-test-key-v2"
+
+    # Persist an override to revoke
+    p_res = runner.invoke(
+        app,
+        [
+            "selfcal",
+            "persist",
+            "--vehicle-id",
+            "AVP-CLI-REV",
+            "--secret",
+            key_v1,
+            "--key-id",
+            "k1",
+            "--output",
+            str(ov_file),
+        ],
+    )
+    assert p_res.exit_code == 0
+
+    # Revoke by override file (creates CRL)
+    r1 = runner.invoke(
+        app,
+        [
+            "selfcal",
+            "revoke",
+            "--override",
+            str(ov_file),
+            "--reason",
+            "service recall",
+            "--keyring",
+            f"k1={key_v1},k2={key_v2}",
+            "--output",
+            str(crl_file),
+            "--json",
+        ],
+    )
+    assert r1.exit_code == 0, r1.stdout
+    d1 = json.loads(r1.stdout)
+    assert d1["verified"] is True
+    assert d1["entry_count"] == 1
+
+    # Append a key_id revocation to existing CRL (plain text)
+    r2 = runner.invoke(
+        app,
+        [
+            "selfcal",
+            "revoke",
+            "--revoke-key-id",
+            "k1",
+            "--reason",
+            "key retired",
+            "--keyring",
+            f"k1={key_v1},k2={key_v2}",
+            "--output",
+            str(crl_file),
+        ],
+    )
+    assert r2.exit_code == 0
+    assert "entries=2" in r2.stdout
+
+    # Validation errors fail closed
+    assert runner.invoke(app, ["selfcal", "revoke", "--secret", key_v1]).exit_code == 1
+    assert runner.invoke(app, ["selfcal", "revoke", "--revoke-key-id", "k1"]).exit_code == 1
+
+    # Audit ledger verification CLI (valid + tampered)
+    ledger_file = tmp_path / "ledger.json"
+    ledger = CalibrationAuditLedger()
+    ledger.append(
+        vehicle_id="AVP-CLI-REV",
+        event_type=LedgerEventType.PRELOADED,
+        key_id="k1",
+        detail="preload ok",
+    )
+    ledger.save(ledger_file)
+
+    lv_json = runner.invoke(app, ["selfcal", "ledger-verify", "-i", str(ledger_file), "--json"])
+    assert lv_json.exit_code == 0
+    lv_data = json.loads(lv_json.stdout)
+    assert lv_data["valid"] is True
+    assert lv_data["entry_count"] == 1
+
+    lv_text = runner.invoke(app, ["selfcal", "ledger-verify", "-i", str(ledger_file)])
+    assert lv_text.exit_code == 0
+    assert "VALID" in lv_text.stdout
+
+    # Tamper ledger on disk -> exits 1
+    raw = json.loads(ledger_file.read_text(encoding="utf-8"))
+    raw["entries"][0]["detail"] = "tampered"
+    ledger_file.write_text(json.dumps(raw), encoding="utf-8")
+    lv_bad = runner.invoke(app, ["selfcal", "ledger-verify", "-i", str(ledger_file)])
+    assert lv_bad.exit_code == 1
+    assert "TAMPERED" in lv_bad.stdout
