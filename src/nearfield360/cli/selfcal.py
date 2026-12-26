@@ -43,6 +43,14 @@ from nearfield360.selfcal.persistence import (
     verify_calibration_override,
 )
 from nearfield360.selfcal.pipeline_stage import SurroundSelfCalStage
+from nearfield360.selfcal.revocation import (
+    RevocationEntry,
+    RevocationTargetType,
+    append_revocation_entry,
+    load_revocation_list,
+    save_revocation_list,
+    sign_revocation_list,
+)
 from nearfield360.selfcal.scene import (
     demo_fisheye_camera,
     demo_parking_aisle_map,
@@ -924,4 +932,147 @@ def rotate(
         f"Rotated override written to [bold]{destination}[/bold] "
         f"(key_id: {existing.key_id or 'legacy'} -> {verified.key_id}, "
         f"vehicle={verified.vehicle_id}, [green]VERIFIED[/green])"
+    )
+
+
+@selfcal_app.command("revoke")
+def revoke(
+    override_path: Annotated[
+        Path | None,
+        typer.Option(
+            "--override",
+            resolve_path=True,
+            help="Signed calibration override JSON whose payload_sha256 should be revoked.",
+        ),
+    ] = None,
+    revoke_key_id: Annotated[
+        str | None,
+        typer.Option(
+            "--revoke-key-id",
+            help="Signing key_id to revoke across all overrides.",
+        ),
+    ] = None,
+    reason: Annotated[
+        str,
+        typer.Option("--reason", help="Human-readable justification for the revocation entry."),
+    ] = "security revocation",
+    output: Annotated[
+        Path,
+        typer.Option(
+            "--output",
+            "-o",
+            resolve_path=True,
+            help="Destination path for the signed revocation list JSON (appends if existing).",
+        ),
+    ] = Path("outputs/selfcal_crl.json"),
+    secret_key: Annotated[
+        str | None,
+        typer.Option(
+            "--secret",
+            envvar="NEARFIELD360_SELFCAL_KEY",
+            help="HMAC-SHA256 secret key used to sign/verify the revocation list.",
+        ),
+    ] = None,
+    keyring_spec: Annotated[
+        str | None,
+        typer.Option(
+            "--keyring",
+            envvar="NEARFIELD360_SELFCAL_KEYRING",
+            help="Comma-separated 'key_id=secret' keyring used to sign/verify the revocation list.",
+        ),
+    ] = None,
+    key_id: Annotated[
+        str | None,
+        typer.Option("--key-id", help="Optional signing key_id for the revocation list."),
+    ] = None,
+    issuer: Annotated[
+        str,
+        typer.Option("--issuer", help="Issuer identifier embedded in the signed revocation list."),
+    ] = "NEARFIELD360-CSMS",
+    as_json: JsonOption = False,
+) -> None:
+    """Create or append to a signed calibration override revocation list (CRL)."""
+    if override_path is None and not revoke_key_id:
+        typer.secho(
+            "SelfCal revoke error: provide --override and/or --revoke-key-id.",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    if not secret_key and not keyring_spec:
+        typer.secho(
+            "SelfCal revoke error: provide --secret or --keyring.",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=1)
+
+    try:
+        keyring = (
+            OverrideKeyring.from_cli_spec(keyring_spec, active_key_id=key_id)
+            if keyring_spec
+            else None
+        )
+        now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        new_entries: list[RevocationEntry] = []
+        if override_path is not None:
+            loaded_ov = load_signed_override(
+                override_path, secret_key=secret_key, keyring=keyring, check_expiry=False
+            )
+            new_entries.append(
+                RevocationEntry(
+                    target_type=RevocationTargetType.OVERRIDE_SHA256,
+                    target_value=loaded_ov.payload_sha256,
+                    reason=reason,
+                    revoked_utc=now_iso,
+                )
+            )
+        if revoke_key_id:
+            new_entries.append(
+                RevocationEntry(
+                    target_type=RevocationTargetType.KEY_ID,
+                    target_value=revoke_key_id,
+                    reason=reason,
+                    revoked_utc=now_iso,
+                )
+            )
+
+        if output.exists():
+            crl = load_revocation_list(output, secret_key=secret_key, keyring=keyring)
+            for entry in new_entries:
+                crl = append_revocation_entry(
+                    crl,
+                    entry,
+                    secret_key=secret_key,
+                    keyring=keyring,
+                    key_id=key_id,
+                    updated_utc=now_iso,
+                )
+        else:
+            crl = sign_revocation_list(
+                new_entries,
+                issuer=issuer,
+                secret_key=secret_key,
+                keyring=keyring,
+                key_id=key_id,
+                updated_utc=now_iso,
+            )
+        save_revocation_list(output, crl, overwrite=True)
+        verified = load_revocation_list(output, secret_key=secret_key, keyring=keyring)
+    except (ArtifactError, OSError, ValueError) as exc:
+        typer.secho(f"SelfCal revoke error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from None
+
+    payload: dict[str, Any] = {
+        "output_path": str(output),
+        "verified": True,
+        "entry_count": len(verified.entries),
+        "revocation_list": verified.model_dump(mode="json"),
+    }
+    if as_json:
+        console.print_json(data=payload)
+        return
+    console.print(
+        f"Signed revocation list written to [bold]{output}[/bold] "
+        f"(entries={len(verified.entries)}, issuer={verified.issuer}, [green]VERIFIED[/green])"
     )
