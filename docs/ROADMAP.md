@@ -2967,28 +2967,28 @@ Phase 56 introduced multi-key HMAC rotation (`OverrideKeyring`), override TTL ex
 
 ### 5. Micro-Task Breakdown
 
-1. [ ] `docs(roadmap): define Phase 57 override revocation list and audit ledger scope`
-2. [ ] `feat(config): add require_signed_revocation_list and ledger_max_entries to SelfCalConfig`
-3. [ ] `chore(config): add Phase 57 selfcal revocation and ledger defaults to configs/default.yaml`
-4. [ ] `test(config): verify SelfCalConfig revocation and ledger configuration validation`
-5. [ ] `feat(selfcal): add RevocationTargetType, RevocationEntry, and SignedRevocationList models`
-6. [ ] `feat(selfcal): implement sign_revocation_list and verify_revocation_list with keyring support`
-7. [ ] `feat(selfcal): implement CRL persistence, is_override_revoked, and append_revocation_entry`
-8. [ ] `test(selfcal): add unit tests for signed revocation list lifecycle and tamper rejection`
-9. [ ] `feat(selfcal): enforce revocation_list in override verify, load, apply, and rotate`
-10. [ ] `test(selfcal): verify fail-closed revocation enforcement in persistence module`
-11. [ ] `feat(selfcal): add LedgerEventType, CalibrationLedgerEntry, and LedgerVerificationResult models`
-12. [ ] `feat(selfcal): implement CalibrationAuditLedger hash-chaining, persistence, and verification`
-13. [ ] `test(selfcal): add unit tests for CalibrationAuditLedger chain integrity and tamper detection`
-14. [ ] `feat(selfcal): extend PipelineSelfCalReport with revocation and audit ledger telemetry`
-15. [ ] `feat(selfcal): export Phase 57 revocation and audit ledger symbols from package init`
-16. [ ] `feat(cli): add nearfield360 selfcal revoke subcommand`
-17. [ ] `feat(cli): add nearfield360 selfcal ledger-verify subcommand`
-18. [ ] `feat(cli): extend selfcal audit to 19 checks covering CRL revocation and audit ledger`
-19. [ ] `test(cli): verify selfcal revoke, ledger-verify, and 19-check compliance audit`
-20. [ ] `feat(pipeline): add --selfcal-revocation-list and --selfcal-ledger CLI options`
-21. [ ] `feat(pipeline): wire fail-closed CRL checking and hash-chained ledger recording in pipeline run`
-22. [ ] `test(pipeline): verify pipeline run CRL rejection and audit ledger chain persistence`
-23. [ ] `docs(readme): document Phase 57 revocation list and hash-chained audit ledger CLI usage`
-24. [ ] `docs(progress): record Phase 57 implementation, Decision Log, and quality gates`
-25. [ ] `docs(roadmap): mark Phase 57 micro-tasks and acceptance criteria completed`
+1. [x] `docs(roadmap): define Phase 57 override revocation list and audit ledger scope`
+2. [x] `feat(config): add require_signed_revocation_list and ledger_max_entries to SelfCalConfig`
+3. [x] `chore(config): add Phase 57 selfcal revocation and ledger defaults to configs/default.yaml`
+4. [x] `test(config): verify SelfCalConfig revocation and ledger configuration validation`
+5. [x] `feat(selfcal): add RevocationTargetType, RevocationEntry, and SignedRevocationList models`
+6. [x] `feat(selfcal): implement sign_revocation_list and verify_revocation_list with keyring support`
+7. [x] `feat(selfcal): implement CRL persistence, is_override_revoked, and append_revocation_entry`
+8. [x] `test(selfcal): add unit tests for signed revocation list lifecycle and tamper rejection`
+9. [x] `feat(selfcal): enforce revocation_list in override verify, load, apply, and rotate`
+10. [x] `test(selfcal): verify fail-closed revocation enforcement in persistence module`
+11. [x] `feat(selfcal): add LedgerEventType, CalibrationLedgerEntry, and LedgerVerificationResult models`
+12. [x] `feat(selfcal): implement CalibrationAuditLedger hash-chaining, persistence, and verification`
+13. [x] `test(selfcal): add unit tests for CalibrationAuditLedger chain integrity and tamper detection`
+14. [x] `feat(selfcal): extend PipelineSelfCalReport with revocation and audit ledger telemetry`
+15. [x] `feat(selfcal): export Phase 57 revocation and audit ledger symbols from package init`
+16. [x] `feat(cli): add nearfield360 selfcal revoke subcommand`
+17. [x] `feat(cli): add nearfield360 selfcal ledger-verify subcommand`
+18. [x] `feat(cli): extend selfcal audit to 19 checks covering CRL revocation and audit ledger`
+19. [x] `test(cli): verify selfcal revoke, ledger-verify, and 19-check compliance audit`
+20. [x] `feat(pipeline): add --selfcal-revocation-list and --selfcal-ledger CLI options`
+21. [x] `feat(pipeline): wire fail-closed CRL checking and hash-chained ledger recording in pipeline run`
+22. [x] `test(pipeline): verify pipeline run CRL rejection and audit ledger chain persistence`
+23. [x] `docs(readme): document Phase 57 revocation list and hash-chained audit ledger CLI usage`
+24. [x] `docs(progress): record Phase 57 implementation, Decision Log, and quality gates`
+25. [x] `docs(roadmap): mark Phase 57 micro-tasks and acceptance criteria completed`
