@@ -1725,8 +1725,8 @@ Run closed-loop online self-calibration inside the four-camera surround pipeline
 
 ```powershell
 $env:NEARFIELD360_SELFCAL_KEYRING = "k1=<old-hmac-key>,k2=<new-hmac-key>"
-uv run nearfield360 pipeline run --root D:\datasets\woodscape --samples 3 --selfcal --selfcal-crossview-rollback --selfcal-save-override outputs/selfcal_override.json --selfcal-ttl-hours 720 --selfcal-png outputs/pipeline_selfcal_hud.png
-uv run nearfield360 pipeline run --root D:\datasets\woodscape --samples 1 --selfcal-override outputs/selfcal_override.json
+uv run nearfield360 pipeline run --root D:\datasets\woodscape --samples 3 --selfcal --selfcal-crossview-rollback --selfcal-save-override outputs/selfcal_override.json --selfcal-ttl-hours 720 --selfcal-ledger outputs/selfcal_ledger.json --selfcal-png outputs/pipeline_selfcal_hud.png
+uv run nearfield360 pipeline run --root D:\datasets\woodscape --samples 1 --selfcal-override outputs/selfcal_override.json --selfcal-revocation-list outputs/selfcal_crl.json --selfcal-ledger outputs/selfcal_ledger.json
 ```
 
 Audit multi-camera cross-view ground-plane consistency across all four overlapping surround camera pairs (`FV-MVL`, `FV-MVR`, `RV-MVL`, `RV-MVR`) before and after drift compensation:
@@ -1736,14 +1736,16 @@ uv run nearfield360 selfcal crossview --drift-cam FV --drift-deg 1.5 --threshold
 uv run nearfield360 selfcal crossview --json --output outputs/selfcal_crossview.json
 ```
 
-Sign, atomically persist, verify, and rotate tamper-evident HMAC-SHA256 calibration override artifacts with `key_id` and TTL expiry across vehicle power cycles:
+Sign, atomically persist, verify, rotate, and revoke tamper-evident HMAC-SHA256 calibration override artifacts with `key_id`, TTL expiry, signed revocation lists (CRL), and SHA-256 hash-chained audit ledgers across vehicle power cycles:
 
 ```powershell
 uv run nearfield360 selfcal persist --vehicle-id AVP-VEH-001 --camera FV --pitch 1.2 --key-id k1 --ttl-hours 720 --output outputs/selfcal_override.json
 uv run nearfield360 selfcal rotate --input outputs/selfcal_override.json --keyring "k1=<old-hmac-key>,k2=<new-hmac-key>" --ttl-hours 720 --json
+uv run nearfield360 selfcal revoke --override outputs/selfcal_override.json --reason "field recall" --keyring "k1=<old-hmac-key>,k2=<new-hmac-key>" --output outputs/selfcal_crl.json --json
+uv run nearfield360 selfcal ledger-verify --input outputs/selfcal_ledger.json --json
 ```
 
-Audit the subsystem (17 checks), including end-to-end accuracy checks on 20% outlier landmarks, pixel-space ICP, semantic-mask ICP, atomic compensation with rollback, multi-camera cross-view consistency, HMAC tamper rejection, `SurroundSelfCalStage` override warm-start & cross-view verification, keyring rotation & expiry enforcement, and cross-view auto-rollback guard:
+Audit the subsystem (19 checks), including end-to-end accuracy checks on 20% outlier landmarks, pixel-space ICP, semantic-mask ICP, atomic compensation with rollback, multi-camera cross-view consistency, HMAC tamper rejection, `SurroundSelfCalStage` override warm-start & cross-view verification, keyring rotation & expiry enforcement, cross-view auto-rollback guard, signed revocation list (CRL) enforcement, and hash-chained audit ledger verification:
 
 ```powershell
 uv run nearfield360 selfcal audit
