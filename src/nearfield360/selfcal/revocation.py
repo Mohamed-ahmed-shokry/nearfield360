@@ -8,12 +8,15 @@ import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from enum import StrEnum
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from nearfield360.utils.artifacts import read_json, write_json
+
 if TYPE_CHECKING:
-    from nearfield360.selfcal.persistence import OverrideKeyring
+    from nearfield360.selfcal.persistence import OverrideKeyring, SignedCalibrationOverride
 
 REVOCATION_SCHEMA_VERSION = "1.0"
 
@@ -157,4 +160,79 @@ def verify_revocation_list(
     ).hexdigest()
     return hmac.compare_digest(crl.payload_sha256, expected_sha) and hmac.compare_digest(
         crl.hmac_sha256, expected_hmac
+    )
+
+
+def save_revocation_list(
+    path: Path,
+    crl: SignedRevocationList,
+    *,
+    overwrite: bool = False,
+) -> Path:
+    """Atomically write a signed revocation list to ``path`` as JSON."""
+    write_json(path, crl.model_dump(mode="json"), overwrite=overwrite)
+    return path
+
+
+def load_revocation_list(
+    path: Path,
+    *,
+    secret_key: str | None = None,
+    keyring: OverrideKeyring | None = None,
+    require_verified: bool = True,
+) -> SignedRevocationList:
+    """Read a signed revocation list from disk and optionally verify its HMAC signature."""
+    raw = read_json(path)
+    crl = SignedRevocationList.model_validate(raw)
+    if require_verified:
+        if keyring is not None and keyring.key_for(crl.key_id) is None:
+            raise ValueError(f"unknown revocation list key_id: {crl.key_id}")
+        if not verify_revocation_list(crl, secret_key=secret_key, keyring=keyring):
+            raise ValueError("invalid revocation list signature")
+    return crl
+
+
+def is_override_revoked(
+    override: SignedCalibrationOverride,
+    crl: SignedRevocationList,
+) -> tuple[bool, str | None]:
+    """Return ``(True, reason)`` if ``override`` or its ``key_id`` appears in ``crl``."""
+    for entry in crl.entries:
+        if (
+            entry.target_type is RevocationTargetType.OVERRIDE_SHA256
+            and entry.target_value == override.payload_sha256
+        ):
+            return True, entry.reason
+        if (
+            entry.target_type is RevocationTargetType.KEY_ID
+            and override.key_id is not None
+            and entry.target_value == override.key_id
+        ):
+            return True, entry.reason
+    return False, None
+
+
+def append_revocation_entry(
+    crl: SignedRevocationList,
+    entry: RevocationEntry,
+    *,
+    secret_key: str | None = None,
+    keyring: OverrideKeyring | None = None,
+    key_id: str | None = None,
+    updated_utc: str | None = None,
+) -> SignedRevocationList:
+    """Append ``entry`` to ``crl`` (deduplicating by target) and re-sign."""
+    filtered = [
+        existing
+        for existing in crl.entries
+        if (existing.target_type, existing.target_value) != (entry.target_type, entry.target_value)
+    ]
+    filtered.append(entry)
+    return sign_revocation_list(
+        filtered,
+        issuer=crl.issuer,
+        secret_key=secret_key,
+        keyring=keyring,
+        key_id=key_id if key_id is not None else crl.key_id,
+        updated_utc=updated_utc,
     )
