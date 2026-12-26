@@ -750,13 +750,36 @@ def run_pipeline(
             help="Automatically roll back suspect compensated cameras if cross-view audit fails.",
         ),
     ] = False,
+    selfcal_revocation_list: Annotated[
+        Path | None,
+        typer.Option(
+            "--selfcal-revocation-list",
+            envvar="NEARFIELD360_SELFCAL_REVOCATION_LIST",
+            resolve_path=True,
+            help="Optional signed revocation list (CRL) JSON to fail-closed on revoked overrides.",
+        ),
+    ] = None,
+    selfcal_ledger: Annotated[
+        Path | None,
+        typer.Option(
+            "--selfcal-ledger",
+            resolve_path=True,
+            help="Optional tamper-evident hash-chained calibration audit ledger JSON path.",
+        ),
+    ] = None,
 ) -> None:
     """Run health, occupancy fusion, tracking, and risk over complete four-camera frames."""
     config = get_state(context).config
 
     if selfcal_crossview_rollback:
         selfcal_crossview = True
-    if selfcal_override is not None or selfcal_save_override is not None or selfcal_crossview:
+    if (
+        selfcal_override is not None
+        or selfcal_save_override is not None
+        or selfcal_crossview
+        or selfcal_revocation_list is not None
+        or selfcal_ledger is not None
+    ):
         selfcal = True
 
     if mission:
