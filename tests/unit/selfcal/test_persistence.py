@@ -251,3 +251,50 @@ def test_keyring_signing_expiry_enforcement_and_rotation(tmp_path: Path) -> None
         expires_utc="2026-12-20T00:00:00",
     )
     assert is_override_expired(explicit, now_utc=created) is False
+
+
+def test_revocation_list_blocks_verify_load_apply_and_rotate(tmp_path: Path) -> None:
+    from nearfield360.selfcal.revocation import (
+        RevocationEntry,
+        RevocationTargetType,
+        sign_revocation_list,
+    )
+
+    ring = OverrideKeyring(
+        active_key_id="k2",
+        keys={"k1": TEST_SIGNING_MATERIAL, "k2": WRONG_SIGNING_MATERIAL},
+    )
+    deltas = {CameraId.FRONT: RotationDelta.from_degrees(pitch=0.6)}
+    signed = sign_calibration_override(
+        deltas,
+        vehicle_id="AVP-REV-1",
+        keyring=ring,
+        key_id="k1",
+    )
+    clean_crl = sign_revocation_list([], keyring=ring)
+    assert verify_calibration_override(signed, keyring=ring, revocation_list=clean_crl) is True
+
+    revoked_crl = sign_revocation_list(
+        [
+            RevocationEntry(
+                target_type=RevocationTargetType.OVERRIDE_SHA256,
+                target_value=signed.payload_sha256,
+                reason="recalled override",
+                revoked_utc="2026-12-26T10:00:00Z",
+            )
+        ],
+        keyring=ring,
+    )
+    assert verify_calibration_override(signed, keyring=ring, revocation_list=revoked_crl) is False
+
+    override_path = tmp_path / "revoked.json"
+    save_signed_override(override_path, signed)
+    with pytest.raises(ValueError, match="revoked"):
+        load_signed_override(override_path, keyring=ring, revocation_list=revoked_crl)
+
+    rig = demo_four_camera_rig()
+    with pytest.raises(ValueError, match="revoked"):
+        apply_signed_override_to_rig(rig, signed, keyring=ring, revocation_list=revoked_crl)
+
+    with pytest.raises(ValueError, match="revoked"):
+        rotate_signed_override(signed, keyring=ring, revocation_list=revoked_crl)
