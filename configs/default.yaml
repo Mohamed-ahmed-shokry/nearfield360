@@ -444,3 +444,5 @@ selfcal:
   override_ttl_hours: 720.0
   default_key_id: k1
   crossview_rollback_enabled: true
+  require_signed_revocation_list: true
+  ledger_max_entries: 10000

@@ -2920,3 +2920,75 @@ Phase 55 wired HMAC-SHA256 signed calibration override persistence and cross-vie
 25. [x] `docs(readme): document Phase 56 keyring rotation, override TTL, and cross-view rollback`
 26. [x] `docs(progress): record Phase 56 implementation, Decision Log, and quality gates`
 27. [x] `docs(roadmap): mark Phase 56 micro-tasks and acceptance criteria completed`
+
+## Phase 57: Calibration Override Revocation Lists (CRL) & Tamper-Evident Hash-Chained Audit Ledger (Roadmap Item 48)
+
+### 1. Objective & Scope
+
+Phase 56 introduced multi-key HMAC rotation (`OverrideKeyring`), override TTL expiry (`expires_utc`), and cross-view-guided automatic rollback (`guard_crossview_or_rollback`). Phase 57 completes the UN R155 / ISO/SAE 21434 cybersecurity revocation and UN R157 DSSAD forensic chain-of-custody lifecycle for online self-calibration:
+
+- **Configuration (`nearfield360.config.SelfCalConfig`, `configs/default.yaml`)**:
+  - Add `require_signed_revocation_list` (default `True`) and `ledger_max_entries` (default `10000`, bounded `[1, 1000000]`).
+- **Signed Calibration Override Revocation List (`nearfield360.selfcal.revocation`)**:
+  - Add `RevocationTargetType` (`"override_sha256"`, `"key_id"`), `RevocationEntry`, and `SignedRevocationList` with canonical SHA-256 and HMAC-SHA256 integrity.
+  - Implement `sign_revocation_list`, `verify_revocation_list`, `save_revocation_list`, `load_revocation_list`, `is_override_revoked`, and `append_revocation_entry` supporting both single-secret and `OverrideKeyring` verification.
+- **Revocation Enforcement in Override Persistence (`nearfield360.selfcal.persistence`)**:
+  - Extend `verify_calibration_override`, `load_signed_override`, `apply_signed_override_to_rig`, and `rotate_signed_override` with optional `revocation_list: SignedRevocationList | None` fail-closed enforcement.
+- **Tamper-Evident Hash-Chained Audit Ledger (`nearfield360.selfcal.ledger`)**:
+  - Add `LedgerEventType`, `CalibrationLedgerEntry`, `LedgerVerificationResult`, and `CalibrationAuditLedger` implementing SHA-256 hash chaining (`prev_hash` -> `entry_hash`), capacity enforcement (`max_entries`), JSON persistence, and cryptographic chain verification.
+- **Pipeline Stage & Pipeline CLI (`nearfield360.selfcal.pipeline_stage`, `nearfield360.cli.pipeline`)**:
+  - Extend `PipelineSelfCalReport` with `revocation_checked`, `ledger_entries_appended`, and `ledger_tip_hash`.
+  - Extend `nearfield360 pipeline run` with `--selfcal-revocation-list` (`NEARFIELD360_SELFCAL_REVOCATION_LIST`) and `--selfcal-ledger`, failing closed on revoked overrides or tampered ledgers and recording `PRELOADED`, `CROSSVIEW_ROLLBACK`, and `EXPORTED` events.
+- **Self-Cal CLI & 19-Check Compliance Audit (`nearfield360.cli.selfcal`)**:
+  - Add `nearfield360 selfcal revoke` and `nearfield360 selfcal ledger-verify` subcommands.
+  - Extend `nearfield360 selfcal audit` from 17 to 19 compliance checks covering CRL revocation enforcement and audit ledger hash-chain verification.
+
+### 2. Acceptance Criteria
+
+| ID | Criterion | Verification Method |
+|---|---|---|
+| AC-1 | `SelfCalConfig` validates `require_signed_revocation_list` and `ledger_max_entries` and matches `configs/default.yaml` | `uv run pytest tests/unit/test_config.py` |
+| AC-2 | `SignedRevocationList` signs, verifies (single key & keyring), appends idempotently, rejects tampering, and identifies revoked overrides by `payload_sha256` or `key_id` | `uv run pytest tests/unit/selfcal/test_revocation.py` |
+| AC-3 | `verify_calibration_override`, `load_signed_override`, `apply_signed_override_to_rig`, and `rotate_signed_override` fail closed on revoked overrides or keys | `uv run pytest tests/unit/selfcal/test_persistence.py` |
+| AC-4 | `CalibrationAuditLedger` builds valid SHA-256 hash chains, persists/reloads JSON, enforces `max_entries`, and detects any mutated or reordered entry | `uv run pytest tests/unit/selfcal/test_ledger.py` |
+| AC-5 | `nearfield360 selfcal revoke`, `selfcal ledger-verify`, and `pipeline run --selfcal-revocation-list / --selfcal-ledger` work end to end; `selfcal audit` passes 19/19 checks | `uv run pytest tests/unit/test_selfcal_cli.py tests/unit/test_pipeline_selfcal.py` |
+| AC-6 | All local CI-parity checks and remote CI workflow runs pass 100% | `uv lock --check`, `uv run pre-commit run --all-files`, `uv run pytest`, `uv build`, remote CI green |
+
+### 3. Validation Plan
+
+1. Focused tests: `uv run pytest tests/unit/test_config.py tests/unit/selfcal tests/unit/test_selfcal_cli.py tests/unit/test_pipeline_selfcal.py tests/unit/test_pipeline_cli.py --cov=nearfield360.selfcal`.
+2. Local CI parity: `uv lock --check`, `uv run pre-commit run --all-files --show-diff-on-failure`, `uv run pytest -q --cov=nearfield360`, `uv run nearfield360 release audit`, `uv build`, `uv run twine check dist/*`.
+3. Remote CI: all 6 GitHub Actions jobs green on the phase branch Draft PR.
+
+### 4. Exclusions
+
+- External OCSP / network-hosted CRL distribution endpoints (file-backed signed CRL provided).
+- Hardware TPM monotonic counter anchoring for the audit ledger (pure SHA-256 hash-chain JSON ledger provided).
+
+### 5. Micro-Task Breakdown
+
+1. [x] `docs(roadmap): define Phase 57 override revocation list and audit ledger scope`
+2. [x] `feat(config): add require_signed_revocation_list and ledger_max_entries to SelfCalConfig`
+3. [x] `chore(config): add Phase 57 selfcal revocation and ledger defaults to configs/default.yaml`
+4. [x] `test(config): verify SelfCalConfig revocation and ledger configuration validation`
+5. [x] `feat(selfcal): add RevocationTargetType, RevocationEntry, and SignedRevocationList models`
+6. [x] `feat(selfcal): implement sign_revocation_list and verify_revocation_list with keyring support`
+7. [x] `feat(selfcal): implement CRL persistence, is_override_revoked, and append_revocation_entry`
+8. [x] `test(selfcal): add unit tests for signed revocation list lifecycle and tamper rejection`
+9. [x] `feat(selfcal): enforce revocation_list in override verify, load, apply, and rotate`
+10. [x] `test(selfcal): verify fail-closed revocation enforcement in persistence module`
+11. [x] `feat(selfcal): add LedgerEventType, CalibrationLedgerEntry, and LedgerVerificationResult models`
+12. [x] `feat(selfcal): implement CalibrationAuditLedger hash-chaining, persistence, and verification`
+13. [x] `test(selfcal): add unit tests for CalibrationAuditLedger chain integrity and tamper detection`
+14. [x] `feat(selfcal): extend PipelineSelfCalReport with revocation and audit ledger telemetry`
+15. [x] `feat(selfcal): export Phase 57 revocation and audit ledger symbols from package init`
+16. [x] `feat(cli): add nearfield360 selfcal revoke subcommand`
+17. [x] `feat(cli): add nearfield360 selfcal ledger-verify subcommand`
+18. [x] `feat(cli): extend selfcal audit to 19 checks covering CRL revocation and audit ledger`
+19. [x] `test(cli): verify selfcal revoke, ledger-verify, and 19-check compliance audit`
+20. [x] `feat(pipeline): add --selfcal-revocation-list and --selfcal-ledger CLI options`
+21. [x] `feat(pipeline): wire fail-closed CRL checking and hash-chained ledger recording in pipeline run`
+22. [x] `test(pipeline): verify pipeline run CRL rejection and audit ledger chain persistence`
+23. [x] `docs(readme): document Phase 57 revocation list and hash-chained audit ledger CLI usage`
+24. [x] `docs(progress): record Phase 57 implementation, Decision Log, and quality gates`
+25. [x] `docs(roadmap): mark Phase 57 micro-tasks and acceptance criteria completed`

@@ -129,6 +129,9 @@ class PipelineSelfCalReport(BaseModel):
     override_saved_path: str | None = None
     crossview_report: CrossViewConsistencyReport | None = None
     crossview_rollback: CrossViewRollbackResult | None = None
+    revocation_checked: bool = False
+    ledger_entries_appended: int = Field(default=0, ge=0)
+    ledger_tip_hash: str | None = None
     history_deg: dict[str, list[float]]
     compensation_records: list[CompensationRecord]
 
@@ -412,6 +415,9 @@ class SurroundSelfCalStage:
         *,
         closed_loop_feedback: bool = False,
         override_saved_path: str | None = None,
+        revocation_checked: bool = False,
+        ledger_entries_appended: int = 0,
+        ledger_tip_hash: str | None = None,
     ) -> PipelineSelfCalReport:
         """Build a JSON-serializable summary of all monitored cameras and compensation events."""
         cameras = {cid.value: snap for cid, snap in self._latest_snapshots.items()}
@@ -451,6 +457,9 @@ class SurroundSelfCalStage:
             override_saved_path=override_saved_path,
             crossview_report=self._last_crossview_report,
             crossview_rollback=self._last_rollback_result,
+            revocation_checked=revocation_checked,
+            ledger_entries_appended=ledger_entries_appended,
+            ledger_tip_hash=ledger_tip_hash,
             history_deg=history,
             compensation_records=records,
         )

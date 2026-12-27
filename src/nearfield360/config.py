@@ -827,6 +827,8 @@ class SelfCalConfig(BaseModel):
     override_ttl_hours: float = Field(default=720.0, gt=0.0, le=87600.0, allow_inf_nan=False)
     default_key_id: str = Field(default="k1", min_length=1)
     crossview_rollback_enabled: bool = Field(default=True)
+    require_signed_revocation_list: bool = Field(default=True)
+    ledger_max_entries: int = Field(default=10000, ge=1, le=1000000)
 
     @model_validator(mode="after")
     def _gates_ordered(self) -> SelfCalConfig:

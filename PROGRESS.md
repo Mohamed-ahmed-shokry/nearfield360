@@ -4309,3 +4309,54 @@ Phase 56 closes the two remaining production-safety gaps from Phase 55 for UN R1
 | Self-cal compliance audit | `uv run nearfield360 selfcal audit` | 17/17 checks COMPLIANT |
 | Release audit | `uv run nearfield360 release audit` | passed (41 CLI groups) |
 | Local CI parity (lock, pre-commit, build, twine, wheel smoke) | `uv lock --check`, `uv run pre-commit run --all-files --show-diff-on-failure`, `uv build`, `uv run twine check dist/*` | all passed |
+
+## Phase 57: Calibration Override Revocation Lists (CRL) & Tamper-Evident Hash-Chained Audit Ledger (Roadmap Item 48)
+
+**Status:** Completed
+**Repository Branch:** `phase/selfcal-revocation-audit-ledger`
+**Test Suite:** 319 focused config + selfcal + CLI + pipeline tests passed (0 failures, 98.84% branch coverage on `nearfield360.selfcal`)
+**Type Checking:** `mypy --strict` clean
+**Linting & Style:** `ruff check` and `ruff format --check` clean; `pre-commit run --all-files` clean
+**CLI Command Groups:** 41 registered groups (`selfcal revoke`, `selfcal ledger-verify`, `pipeline run --selfcal-revocation-list / --selfcal-ledger`, 19-check `selfcal audit`)
+
+---
+
+### 1. Milestone Objectives & Scope
+
+Phase 57 completes the UN R155 / ISO/SAE 21434 cybersecurity revocation and UN R157 DSSAD forensic chain-of-custody lifecycle for online self-calibration:
+
+1. **Configuration (`nearfield360.config.SelfCalConfig`, `configs/default.yaml`)**:
+   - Added `require_signed_revocation_list` (default `True`) and `ledger_max_entries` (default `10000`, bounded `[1, 1000000]`).
+2. **Signed Calibration Override Revocation List (`nearfield360.selfcal.revocation`)**:
+   - Added `RevocationTargetType` (`"override_sha256"`, `"key_id"`), `RevocationEntry`, and `SignedRevocationList` with canonical SHA-256 and constant-time HMAC-SHA256 verification.
+   - Implemented `sign_revocation_list`, `verify_revocation_list`, `save_revocation_list`, `load_revocation_list`, `is_override_revoked`, and `append_revocation_entry` supporting both single-secret and `OverrideKeyring` verification.
+3. **Fail-Closed Revocation Enforcement (`nearfield360.selfcal.persistence`)**:
+   - Extended `verify_calibration_override`, `load_signed_override`, `apply_signed_override_to_rig`, and `rotate_signed_override` with optional `revocation_list: SignedRevocationList | None` fail-closed enforcement.
+4. **Tamper-Evident Hash-Chained Audit Ledger (`nearfield360.selfcal.ledger`)**:
+   - Added `LedgerEventType`, `CalibrationLedgerEntry`, `LedgerVerificationResult`, `verify_ledger_entries`, and `CalibrationAuditLedger` with SHA-256 hash chaining (`prev_hash` -> `entry_hash`), capacity enforcement (`max_entries`), JSON persistence, and cryptographic chain verification.
+5. **CLI & 19-Check Compliance Audit (`nearfield360.cli.selfcal`, `nearfield360.cli.pipeline`)**:
+   - Added `nearfield360 selfcal revoke` and `nearfield360 selfcal ledger-verify` subcommands.
+   - Extended `nearfield360 pipeline run` with `--selfcal-revocation-list` (`NEARFIELD360_SELFCAL_REVOCATION_LIST`) and `--selfcal-ledger`, recording `PRELOADED`, `CROSSVIEW_ROLLBACK`, `EXPORTED`, and fail-closed rejection events (`REVOKED_REJECTED`, `EXPIRED_REJECTED`, `TAMPER_REJECTED`).
+   - Extended `nearfield360 selfcal audit` from 17 to 19 compliance checks covering CRL revocation enforcement and audit ledger hash-chain verification.
+
+---
+
+### 2. Key Findings & Autonomous Decision Log
+
+1. **Decision**: Avoid circular imports between `revocation.py` and `persistence.py` via `TYPE_CHECKING` imports in `revocation.py` while keeping `persistence.py` as the runtime caller of `is_override_revoked`.
+   - *Rationale*: Keeps module dependency DAG acyclic and preserves `mypy --strict` full type safety without runtime import indirection.
+2. **Decision**: Deduplicate entries by `(target_type, target_value)` inside `append_revocation_entry` and re-sign with the active key.
+   - *Rationale*: Ensures repeated revocations of the same override digest or key ID update metadata/reason idempotently rather than bloating the CRL.
+3. **Decision**: Record fail-closed rejection events (`REVOKED_REJECTED`, `EXPIRED_REJECTED`, `TAMPER_REJECTED`) into `--selfcal-ledger` before exiting non-zero in `nearfield360 pipeline run`.
+   - *Rationale*: Preserves UN R157 DSSAD / UN R155 forensic evidence of rejected tampered, expired, or revoked overrides without allowing the pipeline to proceed.
+
+---
+
+### 3. Verification & Quality Gates
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Focused config, selfcal, CLI & pipeline suite | `uv run pytest -q tests/unit/test_config.py tests/unit/selfcal tests/unit/test_selfcal_cli.py tests/unit/test_pipeline_selfcal.py tests/unit/test_pipeline_cli.py --cov=nearfield360.selfcal` | 319 passed (0 failures, 98.84% branch coverage) |
+| Self-cal compliance audit | `uv run nearfield360 selfcal audit` | 19/19 checks COMPLIANT |
+| Release audit | `uv run nearfield360 release audit` | passed (41 CLI groups) |
+| Local CI parity (lock, pre-commit, build, twine) | `uv lock --check`, `uv run pre-commit run --all-files --show-diff-on-failure`, `uv build`, `uv run twine check dist/*` | all passed |

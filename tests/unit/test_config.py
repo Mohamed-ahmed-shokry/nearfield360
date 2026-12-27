@@ -1794,3 +1794,16 @@ def test_selfcal_lifecycle_and_rollback_defaults_and_bounds() -> None:
         SelfCalConfig(override_ttl_hours=90000.0)
     with pytest.raises(ValidationError):
         SelfCalConfig(default_key_id="")
+
+
+def test_selfcal_revocation_and_ledger_defaults_and_bounds() -> None:
+    from nearfield360.config import SelfCalConfig
+
+    cfg = load_config().selfcal
+    assert cfg.require_signed_revocation_list is True
+    assert cfg.ledger_max_entries == 10000
+
+    with pytest.raises(ValidationError):
+        SelfCalConfig(ledger_max_entries=0)
+    with pytest.raises(ValidationError):
+        SelfCalConfig(ledger_max_entries=2_000_000)

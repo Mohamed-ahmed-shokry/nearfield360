@@ -63,10 +63,14 @@ from nearfield360.planning.models import ParkingTrajectoryPlan
 from nearfield360.planning.planner import ParkingTrajectoryPlanner
 from nearfield360.planning.viz import render_parking_plan_bev_overlay
 from nearfield360.selfcal import (
+    CalibrationAuditLedger,
+    LedgerEventType,
     OverrideKeyring,
     SignedCalibrationOverride,
+    SignedRevocationList,
     SurroundSelfCalStage,
     demo_parking_aisle_map,
+    load_revocation_list,
     load_signed_override,
     save_signed_override,
 )
@@ -750,13 +754,36 @@ def run_pipeline(
             help="Automatically roll back suspect compensated cameras if cross-view audit fails.",
         ),
     ] = False,
+    selfcal_revocation_list: Annotated[
+        Path | None,
+        typer.Option(
+            "--selfcal-revocation-list",
+            envvar="NEARFIELD360_SELFCAL_REVOCATION_LIST",
+            resolve_path=True,
+            help="Optional signed revocation list (CRL) JSON to fail-closed on revoked overrides.",
+        ),
+    ] = None,
+    selfcal_ledger: Annotated[
+        Path | None,
+        typer.Option(
+            "--selfcal-ledger",
+            resolve_path=True,
+            help="Optional tamper-evident hash-chained calibration audit ledger JSON path.",
+        ),
+    ] = None,
 ) -> None:
     """Run health, occupancy fusion, tracking, and risk over complete four-camera frames."""
     config = get_state(context).config
 
     if selfcal_crossview_rollback:
         selfcal_crossview = True
-    if selfcal_override is not None or selfcal_save_override is not None or selfcal_crossview:
+    if (
+        selfcal_override is not None
+        or selfcal_save_override is not None
+        or selfcal_crossview
+        or selfcal_revocation_list is not None
+        or selfcal_ledger is not None
+    ):
         selfcal = True
 
     if mission:
@@ -805,7 +832,24 @@ def run_pipeline(
     tracking_ms = 0.0
     selfcal_ms = 0.0
     loaded_override: SignedCalibrationOverride | None = None
+    loaded_crl: SignedRevocationList | None = None
+    audit_ledger: CalibrationAuditLedger | None = None
+    ledger_appended = 0
     resolved_keyring: OverrideKeyring | None = None
+    if selfcal_ledger is not None:
+        try:
+            audit_ledger = (
+                CalibrationAuditLedger.load(
+                    selfcal_ledger,
+                    require_valid=True,
+                    max_entries=config.selfcal.ledger_max_entries,
+                )
+                if selfcal_ledger.exists()
+                else CalibrationAuditLedger(max_entries=config.selfcal.ledger_max_entries)
+            )
+        except (ArtifactError, OSError, ValueError) as exc:
+            typer.secho(f"SelfCal ledger error: {exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
     if selfcal_keyring:
         try:
             resolved_keyring = OverrideKeyring.from_cli_spec(
@@ -813,6 +857,29 @@ def run_pipeline(
             )
         except ValueError as exc:
             typer.secho(f"SelfCal keyring error: {exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    if selfcal_revocation_list is not None:
+        if (
+            config.selfcal.require_signed_revocation_list
+            and not selfcal_key
+            and resolved_keyring is None
+        ):
+            typer.secho(
+                "SelfCal error: --selfcal-key or --selfcal-keyring is required to verify "
+                "--selfcal-revocation-list.",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(code=1)
+        try:
+            loaded_crl = load_revocation_list(
+                selfcal_revocation_list,
+                secret_key=selfcal_key,
+                keyring=resolved_keyring,
+                require_verified=config.selfcal.require_signed_revocation_list,
+            )
+        except (ArtifactError, OSError, ValueError) as exc:
+            typer.secho(f"SelfCal revocation list error: {exc}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1) from None
     if selfcal_override is not None or selfcal_save_override is not None:
         if not selfcal_key and resolved_keyring is None:
@@ -830,10 +897,36 @@ def run_pipeline(
                     selfcal_override,
                     secret_key=selfcal_key,
                     keyring=resolved_keyring,
+                    revocation_list=loaded_crl,
                 )
             except (ArtifactError, OSError, ValueError) as exc:
+                if audit_ledger is not None and selfcal_ledger is not None:
+                    msg = str(exc).lower()
+                    ev_type = (
+                        LedgerEventType.REVOKED_REJECTED
+                        if "revoked" in msg
+                        else LedgerEventType.EXPIRED_REJECTED
+                        if "expired" in msg
+                        else LedgerEventType.TAMPER_REJECTED
+                    )
+                    audit_ledger.append(
+                        vehicle_id=selfcal_vehicle_id or config.selfcal.default_vehicle_id,
+                        event_type=ev_type,
+                        detail=str(exc),
+                    )
+                    audit_ledger.save(selfcal_ledger, overwrite=True)
                 typer.secho(f"SelfCal override error: {exc}", fg=typer.colors.RED, err=True)
                 raise typer.Exit(code=1) from None
+            if audit_ledger is not None:
+                audit_ledger.append(
+                    vehicle_id=loaded_override.vehicle_id,
+                    event_type=LedgerEventType.PRELOADED,
+                    key_id=loaded_override.key_id,
+                    override_sha256=loaded_override.payload_sha256,
+                    cameras=sorted(loaded_override.deltas.keys()),
+                    detail=f"preloaded override from {selfcal_override.name}",
+                )
+                ledger_appended += 1
 
     selfcal_stage = (
         SurroundSelfCalStage(
@@ -950,7 +1043,15 @@ def run_pipeline(
         if selfcal_crossview and selfcal_stage.active_rig is not None:
             t_cv = time.perf_counter()
             if selfcal_crossview_rollback:
-                selfcal_stage.guard_crossview_or_rollback()
+                rb_result = selfcal_stage.guard_crossview_or_rollback()
+                if rb_result.triggered and audit_ledger is not None:
+                    audit_ledger.append(
+                        vehicle_id=selfcal_vehicle_id or config.selfcal.default_vehicle_id,
+                        event_type=LedgerEventType.CROSSVIEW_ROLLBACK,
+                        cameras=rb_result.rolled_back_cameras,
+                        detail=(f"cross-view rollback restored={rb_result.restored_consistency}"),
+                    )
+                    ledger_appended += 1
             else:
                 selfcal_stage.audit_crossview()
             selfcal_ms += (time.perf_counter() - t_cv) * 1000.0
@@ -975,10 +1076,27 @@ def run_pipeline(
                 typer.secho(f"SelfCal override save error: {exc}", fg=typer.colors.RED, err=True)
                 raise typer.Exit(code=1) from None
             saved_override_str = str(selfcal_save_override)
+            if audit_ledger is not None:
+                audit_ledger.append(
+                    vehicle_id=exported_override.vehicle_id,
+                    event_type=LedgerEventType.EXPORTED,
+                    key_id=exported_override.key_id,
+                    override_sha256=exported_override.payload_sha256,
+                    cameras=sorted(exported_override.deltas.keys()),
+                    detail=f"exported signed override to {selfcal_save_override.name}",
+                )
+                ledger_appended += 1
+        ledger_tip: str | None = None
+        if audit_ledger is not None and selfcal_ledger is not None:
+            audit_ledger.save(selfcal_ledger, overwrite=True)
+            ledger_tip = audit_ledger.tip_hash if audit_ledger.entries else None
         timings["selfcal_ms"] = selfcal_ms
         selfcal_payload = selfcal_stage.summary(
             closed_loop_feedback=True,
             override_saved_path=saved_override_str,
+            revocation_checked=loaded_crl is not None,
+            ledger_entries_appended=ledger_appended,
+            ledger_tip_hash=ledger_tip,
         ).model_dump(mode="json")
 
     if fused is None:
