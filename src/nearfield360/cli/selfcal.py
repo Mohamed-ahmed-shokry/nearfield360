@@ -1323,3 +1323,84 @@ def ledger_checkpoint(
         f"(entries={verified.entry_count}, tip={verified.tip_hash[:12]}..., "
         f"[green]VERIFIED[/green])"
     )
+
+
+@selfcal_app.command("crl-verify")
+def crl_verify(
+    input_path: Annotated[
+        Path,
+        typer.Option(
+            "--input",
+            "-i",
+            resolve_path=True,
+            help="Path to the signed calibration override revocation list JSON file.",
+        ),
+    ],
+    secret_key: Annotated[
+        str | None,
+        typer.Option(
+            "--key",
+            envvar="NEARFIELD360_SELFCAL_KEY",
+            help="HMAC secret key for verifying the revocation list.",
+        ),
+    ] = None,
+    keyring_spec: Annotated[
+        str | None,
+        typer.Option(
+            "--keyring",
+            envvar="NEARFIELD360_SELFCAL_KEYRING",
+            help="Keyring spec 'active_id:id1=secret1,id2=secret2' for rotated signing keys.",
+        ),
+    ] = None,
+    as_json: JsonOption = False,
+) -> None:
+    """Inspect and cryptographically verify a signed calibration override revocation list."""
+    try:
+        keyring = OverrideKeyring.from_cli_spec(keyring_spec) if keyring_spec else None
+        if keyring is None and not secret_key:
+            raise ValueError(
+                "provide --key (NEARFIELD360_SELFCAL_KEY) or "
+                "--keyring (NEARFIELD360_SELFCAL_KEYRING)"
+            )
+        crl = load_revocation_list(
+            input_path,
+            secret_key=secret_key,
+            keyring=keyring,
+            require_verified=False,
+        )
+    except (ArtifactError, OSError, ValueError) as exc:
+        typer.secho(f"SelfCal crl-verify error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from None
+
+    reason: str | None = None
+    if keyring is not None and keyring.key_for(crl.key_id) is None:
+        valid = False
+        reason = f"unknown revocation list key_id: {crl.key_id}"
+    elif not verify_revocation_list(crl, secret_key=secret_key, keyring=keyring):
+        valid = False
+        reason = "invalid revocation list signature"
+    else:
+        valid = True
+
+    payload: dict[str, Any] = {
+        "input_path": str(input_path),
+        "valid": valid,
+        "reason": reason,
+        "issuer": crl.issuer,
+        "key_id": crl.key_id,
+        "updated_utc": crl.updated_utc,
+        "entry_count": len(crl.entries),
+        "entries": [entry.model_dump(mode="json") for entry in crl.entries],
+    }
+    if as_json:
+        console.print_json(data=payload)
+    else:
+        status_label = "[green]VALID[/green]" if valid else "[red]INVALID[/red]"
+        console.print(
+            f"Signed Revocation List ({input_path}): {status_label} "
+            f"(entries={len(crl.entries)}, issuer={crl.issuer}, key_id={crl.key_id})"
+        )
+        if not valid and reason:
+            console.print(f"  Failure: {reason}")
+    if not valid:
+        raise typer.Exit(code=1)
