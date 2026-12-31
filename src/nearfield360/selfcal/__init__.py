@@ -7,6 +7,15 @@ from nearfield360.selfcal.association import (
     PolylineMap,
     associate_pixel_detections,
 )
+from nearfield360.selfcal.checkpoint import (
+    CHECKPOINT_SCHEMA_VERSION,
+    SignedLedgerCheckpoint,
+    create_ledger_checkpoint,
+    load_ledger_checkpoint,
+    save_ledger_checkpoint,
+    verify_ledger_against_checkpoint,
+    verify_ledger_checkpoint,
+)
 from nearfield360.selfcal.compensation import (
     CompensationDecision,
     CompensationRecord,
@@ -94,6 +103,7 @@ from nearfield360.selfcal.viz import render_selfcal_dashboard
 
 __all__ = [
     "ADJACENT_CAMERA_PAIRS",
+    "CHECKPOINT_SCHEMA_VERSION",
     "DEFAULT_CAMERA_ORIGIN",
     "GENESIS_HASH",
     "LEDGER_SCHEMA_VERSION",
@@ -130,6 +140,7 @@ __all__ = [
     "RevocationTargetType",
     "RotationDelta",
     "SignedCalibrationOverride",
+    "SignedLedgerCheckpoint",
     "SignedRevocationList",
     "SurroundSelfCalStage",
     "append_revocation_entry",
@@ -138,6 +149,7 @@ __all__ = [
     "apply_signed_override_to_rig",
     "associate_pixel_detections",
     "check_crossview_consistency",
+    "create_ledger_checkpoint",
     "demo_fisheye_camera",
     "demo_four_camera_rig",
     "demo_parking_aisle_map",
@@ -146,12 +158,14 @@ __all__ = [
     "identify_inconsistent_cameras",
     "is_override_expired",
     "is_override_revoked",
+    "load_ledger_checkpoint",
     "load_revocation_list",
     "load_signed_override",
     "render_selfcal_dashboard",
     "render_synthetic_semantic_mask",
     "rotate_signed_override",
     "rotation_matrix",
+    "save_ledger_checkpoint",
     "save_revocation_list",
     "save_signed_override",
     "sign_calibration_override",
@@ -160,6 +174,8 @@ __all__ = [
     "synthesize_observations",
     "synthesize_pixel_detections",
     "verify_calibration_override",
+    "verify_ledger_against_checkpoint",
+    "verify_ledger_checkpoint",
     "verify_ledger_entries",
     "verify_revocation_list",
 ]

@@ -2992,3 +2992,50 @@ Phase 56 introduced multi-key HMAC rotation (`OverrideKeyring`), override TTL ex
 23. [x] `docs(readme): document Phase 57 revocation list and hash-chained audit ledger CLI usage`
 24. [x] `docs(progress): record Phase 57 implementation, Decision Log, and quality gates`
 25. [x] `docs(roadmap): mark Phase 57 micro-tasks and acceptance criteria completed`
+
+## Phase 58: Signed Audit Ledger Checkpoints (Anti-Truncation Anchoring) & Revocation Verification CLI
+
+### 1. Objective & Scope
+
+Phase 57 added HMAC-signed calibration override revocation lists (`SignedRevocationList`) and a SHA-256 hash-chained audit ledger (`CalibrationAuditLedger`). While hash chaining detects internal mutation of existing entries, it cannot detect **tail truncation** (dropping recent `REVOKED_REJECTED` or `TAMPER_REJECTED` entries) or **full-ledger replacement** with a freshly built valid chain. Additionally, operators have `selfcal revoke` to write/append CRLs but no standalone `selfcal crl-verify` CLI command.
+
+Phase 58 closes both gaps for UN R157 DSSAD / UN R155 chain-of-custody completeness:
+
+- **Signed Audit Ledger Checkpoints (`nearfield360.selfcal.checkpoint`)**:
+  - `SignedLedgerCheckpoint` Pydantic model (`schema_version`, `issuer`, `checkpoint_utc`, `key_id`, `entry_count`, `tip_hash`, `payload_sha256`, `hmac_sha256`).
+  - `create_ledger_checkpoint`, `verify_ledger_checkpoint`, `save_ledger_checkpoint`, `load_ledger_checkpoint`, and `verify_ledger_against_checkpoint` supporting both single-secret and `OverrideKeyring` verification.
+  - Detects: (a) invalid/tampered checkpoint HMAC, (b) ledger truncation (`entry_count < checkpoint.entry_count`), (c) full-ledger replacement or prefix fork (`entries[checkpoint.entry_count - 1].entry_hash != checkpoint.tip_hash`), and (d) valid post-checkpoint appends (`entry_count >= checkpoint.entry_count` with matching anchored hash).
+- **Package Exports (`nearfield360.selfcal`)**:
+  - Export `CHECKPOINT_SCHEMA_VERSION`, `SignedLedgerCheckpoint`, `create_ledger_checkpoint`, `verify_ledger_checkpoint`, `save_ledger_checkpoint`, `load_ledger_checkpoint`, and `verify_ledger_against_checkpoint`.
+- **Self-Cal CLI & 21-Check Compliance Audit (`nearfield360.cli.selfcal`)**:
+  - Add `nearfield360 selfcal ledger-checkpoint` to sign and persist an anti-truncation checkpoint anchor from a valid ledger.
+  - Extend `nearfield360 selfcal ledger-verify` with optional `--checkpoint`, `--key`, and `--keyring` flags to verify the ledger against a signed checkpoint.
+  - Add `nearfield360 selfcal crl-verify` to inspect and cryptographically verify a signed revocation list file on disk.
+  - Extend `nearfield360 selfcal audit` from 19 to 21 compliance checks covering checkpoint anti-truncation anchoring and CRL verification.
+
+### 2. Acceptance Criteria
+
+| ID | Criterion | Verification Method |
+|---|---|---|
+| AC-1 | `SignedLedgerCheckpoint` signs and verifies with single key or `OverrideKeyring`, rejects tampering, and detects ledger truncation and prefix fork while allowing valid post-checkpoint appends | `uv run pytest tests/unit/selfcal/test_checkpoint.py` |
+| AC-2 | `nearfield360 selfcal ledger-checkpoint` writes a verified checkpoint and `selfcal ledger-verify --checkpoint` accepts valid/appended ledgers and exits non-zero on truncated or replaced ledgers | `uv run pytest tests/unit/test_selfcal_cli.py` |
+| AC-3 | `nearfield360 selfcal crl-verify` verifies valid CRLs (single key & keyring) and exits non-zero on tampered CRLs or unknown key IDs | `uv run pytest tests/unit/test_selfcal_cli.py` |
+| AC-4 | `nearfield360 selfcal audit` passes 21/21 checks including signed checkpoint anti-truncation and CRL verification | `uv run nearfield360 selfcal audit` |
+| AC-5 | All local CI-parity checks (`ruff`, `mypy --strict`, `pytest`, coverage, `release audit`, `uv build`, `twine`) and remote CI pass | Full CI suite |
+
+### 3. Micro-Task Breakdown
+
+1. [x] `docs(roadmap): define Phase 58 signed ledger checkpoints and CRL verify CLI`
+2. [x] `feat(selfcal): add SignedLedgerCheckpoint model and canonical payload helper`
+3. [x] `feat(selfcal): implement create_ledger_checkpoint and verify_ledger_checkpoint`
+4. [x] `feat(selfcal): implement checkpoint persistence and verify_ledger_against_checkpoint`
+5. [x] `test(selfcal): verify signed ledger checkpoints and anti-truncation detection`
+6. [x] `feat(selfcal): export Phase 58 ledger checkpoint symbols from package init`
+7. [x] `feat(cli): add nearfield360 selfcal ledger-checkpoint subcommand`
+8. [x] `feat(cli): support checkpoint verification in selfcal ledger-verify`
+9. [x] `feat(cli): add nearfield360 selfcal crl-verify subcommand`
+10. [x] `feat(cli): extend selfcal audit to 21 checks covering checkpoints and CRL verify`
+11. [x] `test(cli): verify ledger-checkpoint, crl-verify, and 21-check selfcal audit`
+12. [x] `docs(readme): document Phase 58 ledger checkpoint and CRL verification CLI`
+13. [x] `docs(progress): record Phase 58 implementation, Decision Log, and quality gates`
+14. [x] `docs(roadmap): mark Phase 58 micro-tasks and acceptance criteria completed`

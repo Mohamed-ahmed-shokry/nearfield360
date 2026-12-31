@@ -17,6 +17,13 @@ from nearfield360.config import SelfCalConfig
 from nearfield360.data.woodscape import CameraId
 from nearfield360.geometry.ground import intersect_ground
 from nearfield360.geometry.rig import SurroundRig
+from nearfield360.selfcal.checkpoint import (
+    create_ledger_checkpoint,
+    load_ledger_checkpoint,
+    save_ledger_checkpoint,
+    verify_ledger_against_checkpoint,
+    verify_ledger_checkpoint,
+)
 from nearfield360.selfcal.compensation import (
     ExtrinsicCompensationManager,
     apply_rotation_delta,
@@ -716,6 +723,21 @@ def selfcal_audit(
     ledger_ok = audit_ledger.verify().valid and (
         not verify_ledger_entries([e0.model_copy(update={"detail": "tampered"}), e1]).valid
     )
+    audit_checkpoint = create_ledger_checkpoint(audit_ledger, keyring=audit_ring)
+    truncated_ledger = CalibrationAuditLedger([e0], max_entries=cfg.ledger_max_entries)
+    checkpoint_ok = (
+        verify_ledger_checkpoint(audit_checkpoint, keyring=audit_ring)
+        and verify_ledger_against_checkpoint(audit_ledger, audit_checkpoint, keyring=audit_ring)[0]
+        and not verify_ledger_against_checkpoint(
+            truncated_ledger, audit_checkpoint, keyring=audit_ring
+        )[0]
+    )
+    crl_verify_ok = verify_revocation_list(audit_crl, keyring=audit_ring) and (
+        not verify_revocation_list(
+            audit_crl.model_copy(update={"updated_utc": "2099-01-01T00:00:00Z"}),
+            keyring=audit_ring,
+        )
+    )
     checks = [
         (
             "Drift thresholds strictly ordered",
@@ -768,6 +790,14 @@ def selfcal_audit(
         (
             "Hash-chained calibration audit ledger verifies valid chain and detects tampering",
             ledger_ok,
+        ),
+        (
+            "Signed ledger checkpoint anchors tip hash and detects tail truncation",
+            checkpoint_ok,
+        ),
+        (
+            "CRL verification accepts valid revocation lists and rejects metadata tampering",
+            crl_verify_ok,
         ),
     ]
     compliant = all(passed for _, passed in checks)
@@ -1151,29 +1181,250 @@ def ledger_verify(
             help="Path to the hash-chained calibration audit ledger JSON file.",
         ),
     ],
+    checkpoint_path: Annotated[
+        Path | None,
+        typer.Option(
+            "--checkpoint",
+            resolve_path=True,
+            help="Optional signed checkpoint anchor JSON to detect truncation or prefix forks.",
+        ),
+    ] = None,
+    secret_key: Annotated[
+        str | None,
+        typer.Option(
+            "--key",
+            envvar="NEARFIELD360_SELFCAL_KEY",
+            help="HMAC secret key for verifying --checkpoint.",
+        ),
+    ] = None,
+    keyring_spec: Annotated[
+        str | None,
+        typer.Option(
+            "--keyring",
+            envvar="NEARFIELD360_SELFCAL_KEYRING",
+            help="Keyring spec 'active_id:id1=secret1,id2=secret2' for verifying --checkpoint.",
+        ),
+    ] = None,
     as_json: JsonOption = False,
 ) -> None:
-    """Verify cryptographic SHA-256 hash-chain integrity of a calibration audit ledger."""
+    """Verify SHA-256 hash-chain integrity and optional signed checkpoint anchor."""
     try:
         ledger = CalibrationAuditLedger.load(input_path, require_valid=False)
+        keyring = OverrideKeyring.from_cli_spec(keyring_spec) if keyring_spec else None
+        checkpoint = None
+        if checkpoint_path is not None:
+            if keyring is None and not secret_key:
+                raise ValueError(
+                    "provide --key (NEARFIELD360_SELFCAL_KEY) or "
+                    "--keyring (NEARFIELD360_SELFCAL_KEYRING) when using --checkpoint"
+                )
+            checkpoint = load_ledger_checkpoint(
+                checkpoint_path,
+                secret_key=secret_key,
+                keyring=keyring,
+                require_verified=False,
+            )
     except (ArtifactError, OSError, ValueError) as exc:
         typer.secho(f"SelfCal ledger error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from None
 
     result = ledger.verify()
+    checkpoint_ok: bool | None = None
+    checkpoint_reason: str | None = None
+    if checkpoint is not None:
+        checkpoint_ok, checkpoint_reason = verify_ledger_against_checkpoint(
+            ledger,
+            checkpoint,
+            secret_key=secret_key,
+            keyring=keyring,
+        )
+
+    overall_valid = result.valid and (checkpoint_ok is not False)
     payload: dict[str, Any] = {
         "input_path": str(input_path),
         **result.model_dump(mode="json"),
+        "valid": overall_valid,
     }
+    if checkpoint_path is not None:
+        payload["checkpoint_path"] = str(checkpoint_path)
+        payload["checkpoint_valid"] = checkpoint_ok
+        payload["checkpoint_reason"] = checkpoint_reason
+
     if as_json:
         console.print_json(data=payload)
     else:
-        status_label = "[green]VALID[/green]" if result.valid else "[red]TAMPERED[/red]"
+        status_label = "[green]VALID[/green]" if overall_valid else "[red]TAMPERED[/red]"
         console.print(
             f"Calibration Audit Ledger ({input_path}): {status_label} "
             f"(entries={result.entry_count}, tip={(result.tip_hash or 'genesis')[:12]}...)"
         )
         if not result.valid and result.reason:
             console.print(f"  Failure at seq={result.first_broken_seq}: {result.reason}")
-    if not result.valid:
+        if checkpoint_ok is False and checkpoint_reason:
+            console.print(f"  Checkpoint failure: {checkpoint_reason}")
+    if not overall_valid:
+        raise typer.Exit(code=1)
+
+
+@selfcal_app.command("ledger-checkpoint")
+def ledger_checkpoint(
+    input_path: Annotated[
+        Path,
+        typer.Option(
+            "--input",
+            "-i",
+            resolve_path=True,
+            help="Path to the hash-chained calibration audit ledger JSON file.",
+        ),
+    ],
+    output: Annotated[
+        Path,
+        typer.Option(
+            "--output",
+            "-o",
+            resolve_path=True,
+            help="Destination JSON path for the signed ledger checkpoint anchor.",
+        ),
+    ],
+    secret_key: Annotated[
+        str | None,
+        typer.Option(
+            "--key",
+            envvar="NEARFIELD360_SELFCAL_KEY",
+            help="HMAC secret key for signing the checkpoint.",
+        ),
+    ] = None,
+    keyring_spec: Annotated[
+        str | None,
+        typer.Option(
+            "--keyring",
+            envvar="NEARFIELD360_SELFCAL_KEYRING",
+            help="Keyring spec 'active_id:id1=secret1,id2=secret2' for rotated signing keys.",
+        ),
+    ] = None,
+    key_id: Annotated[
+        str | None,
+        typer.Option("--key-id", help="Explicit key ID to record/select from keyring."),
+    ] = None,
+    issuer: Annotated[
+        str,
+        typer.Option("--issuer", help="Issuer identifier recorded in the checkpoint."),
+    ] = "NEARFIELD360-DSSAD",
+    as_json: JsonOption = False,
+) -> None:
+    """Create and persist an HMAC-signed anti-truncation checkpoint for an audit ledger."""
+    try:
+        keyring = OverrideKeyring.from_cli_spec(keyring_spec) if keyring_spec else None
+        if keyring is None and not secret_key:
+            raise ValueError(
+                "provide --key (NEARFIELD360_SELFCAL_KEY) or "
+                "--keyring (NEARFIELD360_SELFCAL_KEYRING)"
+            )
+        ledger = CalibrationAuditLedger.load(input_path, require_valid=True)
+        cp = create_ledger_checkpoint(
+            ledger,
+            issuer=issuer,
+            secret_key=secret_key,
+            keyring=keyring,
+            key_id=key_id,
+        )
+        save_ledger_checkpoint(output, cp, overwrite=True)
+        verified = load_ledger_checkpoint(output, secret_key=secret_key, keyring=keyring)
+    except (ArtifactError, OSError, ValueError) as exc:
+        typer.secho(f"SelfCal ledger-checkpoint error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from None
+
+    payload: dict[str, Any] = {
+        "output_path": str(output),
+        "verified": True,
+        "checkpoint": verified.model_dump(mode="json"),
+    }
+    if as_json:
+        console.print_json(data=payload)
+        return
+    console.print(
+        f"Signed ledger checkpoint written to [bold]{output}[/bold] "
+        f"(entries={verified.entry_count}, tip={verified.tip_hash[:12]}..., "
+        f"[green]VERIFIED[/green])"
+    )
+
+
+@selfcal_app.command("crl-verify")
+def crl_verify(
+    input_path: Annotated[
+        Path,
+        typer.Option(
+            "--input",
+            "-i",
+            resolve_path=True,
+            help="Path to the signed calibration override revocation list JSON file.",
+        ),
+    ],
+    secret_key: Annotated[
+        str | None,
+        typer.Option(
+            "--key",
+            envvar="NEARFIELD360_SELFCAL_KEY",
+            help="HMAC secret key for verifying the revocation list.",
+        ),
+    ] = None,
+    keyring_spec: Annotated[
+        str | None,
+        typer.Option(
+            "--keyring",
+            envvar="NEARFIELD360_SELFCAL_KEYRING",
+            help="Keyring spec 'active_id:id1=secret1,id2=secret2' for rotated signing keys.",
+        ),
+    ] = None,
+    as_json: JsonOption = False,
+) -> None:
+    """Inspect and cryptographically verify a signed calibration override revocation list."""
+    try:
+        keyring = OverrideKeyring.from_cli_spec(keyring_spec) if keyring_spec else None
+        if keyring is None and not secret_key:
+            raise ValueError(
+                "provide --key (NEARFIELD360_SELFCAL_KEY) or "
+                "--keyring (NEARFIELD360_SELFCAL_KEYRING)"
+            )
+        crl = load_revocation_list(
+            input_path,
+            secret_key=secret_key,
+            keyring=keyring,
+            require_verified=False,
+        )
+    except (ArtifactError, OSError, ValueError) as exc:
+        typer.secho(f"SelfCal crl-verify error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from None
+
+    reason: str | None = None
+    if keyring is not None and keyring.key_for(crl.key_id) is None:
+        valid = False
+        reason = f"unknown revocation list key_id: {crl.key_id}"
+    elif not verify_revocation_list(crl, secret_key=secret_key, keyring=keyring):
+        valid = False
+        reason = "invalid revocation list signature"
+    else:
+        valid = True
+
+    payload: dict[str, Any] = {
+        "input_path": str(input_path),
+        "valid": valid,
+        "reason": reason,
+        "issuer": crl.issuer,
+        "key_id": crl.key_id,
+        "updated_utc": crl.updated_utc,
+        "entry_count": len(crl.entries),
+        "entries": [entry.model_dump(mode="json") for entry in crl.entries],
+    }
+    if as_json:
+        console.print_json(data=payload)
+    else:
+        status_label = "[green]VALID[/green]" if valid else "[red]INVALID[/red]"
+        console.print(
+            f"Signed Revocation List ({input_path}): {status_label} "
+            f"(entries={len(crl.entries)}, issuer={crl.issuer}, key_id={crl.key_id})"
+        )
+        if not valid and reason:
+            console.print(f"  Failure: {reason}")
+    if not valid:
         raise typer.Exit(code=1)
