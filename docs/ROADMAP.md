@@ -3025,17 +3025,17 @@ Phase 58 closes both gaps for UN R157 DSSAD / UN R155 chain-of-custody completen
 
 ### 3. Micro-Task Breakdown
 
-1. [ ] `docs(roadmap): define Phase 58 signed ledger checkpoints and CRL verify CLI`
-2. [ ] `feat(selfcal): add SignedLedgerCheckpoint model and canonical payload helper`
-3. [ ] `feat(selfcal): implement create_ledger_checkpoint and verify_ledger_checkpoint`
-4. [ ] `feat(selfcal): implement checkpoint persistence and verify_ledger_against_checkpoint`
-5. [ ] `test(selfcal): verify signed ledger checkpoints and anti-truncation detection`
-6. [ ] `feat(selfcal): export Phase 58 ledger checkpoint symbols from package init`
-7. [ ] `feat(cli): add nearfield360 selfcal ledger-checkpoint subcommand`
-8. [ ] `feat(cli): support checkpoint verification in selfcal ledger-verify`
-9. [ ] `feat(cli): add nearfield360 selfcal crl-verify subcommand`
-10. [ ] `feat(cli): extend selfcal audit to 21 checks covering checkpoints and CRL verify`
-11. [ ] `test(cli): verify ledger-checkpoint, crl-verify, and 21-check selfcal audit`
-12. [ ] `docs(readme): document Phase 58 ledger checkpoint and CRL verification CLI`
-13. [ ] `docs(progress): record Phase 58 implementation, Decision Log, and quality gates`
-14. [ ] `docs(roadmap): mark Phase 58 micro-tasks and acceptance criteria completed`
+1. [x] `docs(roadmap): define Phase 58 signed ledger checkpoints and CRL verify CLI`
+2. [x] `feat(selfcal): add SignedLedgerCheckpoint model and canonical payload helper`
+3. [x] `feat(selfcal): implement create_ledger_checkpoint and verify_ledger_checkpoint`
+4. [x] `feat(selfcal): implement checkpoint persistence and verify_ledger_against_checkpoint`
+5. [x] `test(selfcal): verify signed ledger checkpoints and anti-truncation detection`
+6. [x] `feat(selfcal): export Phase 58 ledger checkpoint symbols from package init`
+7. [x] `feat(cli): add nearfield360 selfcal ledger-checkpoint subcommand`
+8. [x] `feat(cli): support checkpoint verification in selfcal ledger-verify`
+9. [x] `feat(cli): add nearfield360 selfcal crl-verify subcommand`
+10. [x] `feat(cli): extend selfcal audit to 21 checks covering checkpoints and CRL verify`
+11. [x] `test(cli): verify ledger-checkpoint, crl-verify, and 21-check selfcal audit`
+12. [x] `docs(readme): document Phase 58 ledger checkpoint and CRL verification CLI`
+13. [x] `docs(progress): record Phase 58 implementation, Decision Log, and quality gates`
+14. [x] `docs(roadmap): mark Phase 58 micro-tasks and acceptance criteria completed`
