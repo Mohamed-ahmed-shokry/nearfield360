@@ -22,6 +22,7 @@ from nearfield360.selfcal.checkpoint import (
     load_ledger_checkpoint,
     save_ledger_checkpoint,
     verify_ledger_against_checkpoint,
+    verify_ledger_checkpoint,
 )
 from nearfield360.selfcal.compensation import (
     ExtrinsicCompensationManager,
@@ -722,6 +723,21 @@ def selfcal_audit(
     ledger_ok = audit_ledger.verify().valid and (
         not verify_ledger_entries([e0.model_copy(update={"detail": "tampered"}), e1]).valid
     )
+    audit_checkpoint = create_ledger_checkpoint(audit_ledger, keyring=audit_ring)
+    truncated_ledger = CalibrationAuditLedger([e0], max_entries=cfg.ledger_max_entries)
+    checkpoint_ok = (
+        verify_ledger_checkpoint(audit_checkpoint, keyring=audit_ring)
+        and verify_ledger_against_checkpoint(audit_ledger, audit_checkpoint, keyring=audit_ring)[0]
+        and not verify_ledger_against_checkpoint(
+            truncated_ledger, audit_checkpoint, keyring=audit_ring
+        )[0]
+    )
+    crl_verify_ok = verify_revocation_list(audit_crl, keyring=audit_ring) and (
+        not verify_revocation_list(
+            audit_crl.model_copy(update={"updated_utc": "2099-01-01T00:00:00Z"}),
+            keyring=audit_ring,
+        )
+    )
     checks = [
         (
             "Drift thresholds strictly ordered",
@@ -774,6 +790,14 @@ def selfcal_audit(
         (
             "Hash-chained calibration audit ledger verifies valid chain and detects tampering",
             ledger_ok,
+        ),
+        (
+            "Signed ledger checkpoint anchors tip hash and detects tail truncation",
+            checkpoint_ok,
+        ),
+        (
+            "CRL verification accepts valid revocation lists and rejects metadata tampering",
+            crl_verify_ok,
         ),
     ]
     compliant = all(passed for _, passed in checks)
