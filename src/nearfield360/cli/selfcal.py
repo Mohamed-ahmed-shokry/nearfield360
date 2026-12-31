@@ -17,6 +17,11 @@ from nearfield360.config import SelfCalConfig
 from nearfield360.data.woodscape import CameraId
 from nearfield360.geometry.ground import intersect_ground
 from nearfield360.geometry.rig import SurroundRig
+from nearfield360.selfcal.checkpoint import (
+    create_ledger_checkpoint,
+    load_ledger_checkpoint,
+    save_ledger_checkpoint,
+)
 from nearfield360.selfcal.compensation import (
     ExtrinsicCompensationManager,
     apply_rotation_delta,
@@ -1177,3 +1182,86 @@ def ledger_verify(
             console.print(f"  Failure at seq={result.first_broken_seq}: {result.reason}")
     if not result.valid:
         raise typer.Exit(code=1)
+
+
+@selfcal_app.command("ledger-checkpoint")
+def ledger_checkpoint(
+    input_path: Annotated[
+        Path,
+        typer.Option(
+            "--input",
+            "-i",
+            resolve_path=True,
+            help="Path to the hash-chained calibration audit ledger JSON file.",
+        ),
+    ],
+    output: Annotated[
+        Path,
+        typer.Option(
+            "--output",
+            "-o",
+            resolve_path=True,
+            help="Destination JSON path for the signed ledger checkpoint anchor.",
+        ),
+    ],
+    secret_key: Annotated[
+        str | None,
+        typer.Option(
+            "--key",
+            envvar="NEARFIELD360_SELFCAL_KEY",
+            help="HMAC secret key for signing the checkpoint.",
+        ),
+    ] = None,
+    keyring_spec: Annotated[
+        str | None,
+        typer.Option(
+            "--keyring",
+            envvar="NEARFIELD360_SELFCAL_KEYRING",
+            help="Keyring spec 'active_id:id1=secret1,id2=secret2' for rotated signing keys.",
+        ),
+    ] = None,
+    key_id: Annotated[
+        str | None,
+        typer.Option("--key-id", help="Explicit key ID to record/select from keyring."),
+    ] = None,
+    issuer: Annotated[
+        str,
+        typer.Option("--issuer", help="Issuer identifier recorded in the checkpoint."),
+    ] = "NEARFIELD360-DSSAD",
+    as_json: JsonOption = False,
+) -> None:
+    """Create and persist an HMAC-signed anti-truncation checkpoint for an audit ledger."""
+    try:
+        keyring = OverrideKeyring.from_cli_spec(keyring_spec) if keyring_spec else None
+        if keyring is None and not secret_key:
+            raise ValueError(
+                "provide --key (NEARFIELD360_SELFCAL_KEY) or "
+                "--keyring (NEARFIELD360_SELFCAL_KEYRING)"
+            )
+        ledger = CalibrationAuditLedger.load(input_path, require_valid=True)
+        cp = create_ledger_checkpoint(
+            ledger,
+            issuer=issuer,
+            secret_key=secret_key,
+            keyring=keyring,
+            key_id=key_id,
+        )
+        save_ledger_checkpoint(output, cp, overwrite=True)
+        verified = load_ledger_checkpoint(output, secret_key=secret_key, keyring=keyring)
+    except (ArtifactError, OSError, ValueError) as exc:
+        typer.secho(f"SelfCal ledger-checkpoint error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from None
+
+    payload: dict[str, Any] = {
+        "output_path": str(output),
+        "verified": True,
+        "checkpoint": verified.model_dump(mode="json"),
+    }
+    if as_json:
+        console.print_json(data=payload)
+        return
+    console.print(
+        f"Signed ledger checkpoint written to [bold]{output}[/bold] "
+        f"(entries={verified.entry_count}, tip={verified.tip_hash[:12]}..., "
+        f"[green]VERIFIED[/green])"
+    )
