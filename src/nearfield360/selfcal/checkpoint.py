@@ -6,9 +6,13 @@ import hashlib
 import hmac
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from nearfield360.selfcal.ledger import GENESIS_HASH
+from nearfield360.utils.artifacts import read_json, write_json
 
 if TYPE_CHECKING:
     from nearfield360.selfcal.ledger import CalibrationAuditLedger
@@ -140,3 +144,75 @@ def verify_ledger_checkpoint(
     return hmac.compare_digest(checkpoint.payload_sha256, expected_sha) and hmac.compare_digest(
         checkpoint.hmac_sha256, expected_hmac
     )
+
+
+def save_ledger_checkpoint(
+    path: Path,
+    checkpoint: SignedLedgerCheckpoint,
+    *,
+    overwrite: bool = False,
+) -> Path:
+    """Atomically persist a signed ledger checkpoint to ``path`` as JSON."""
+    write_json(path, checkpoint.model_dump(mode="json"), overwrite=overwrite)
+    return path
+
+
+def load_ledger_checkpoint(
+    path: Path,
+    *,
+    secret_key: str | None = None,
+    keyring: OverrideKeyring | None = None,
+    require_verified: bool = True,
+) -> SignedLedgerCheckpoint:
+    """Read a signed ledger checkpoint from disk and optionally verify its HMAC."""
+    raw = read_json(path)
+    checkpoint = SignedLedgerCheckpoint.model_validate(raw)
+    if require_verified:
+        if keyring is not None and keyring.key_for(checkpoint.key_id) is None:
+            raise ValueError(f"unknown ledger checkpoint key_id: {checkpoint.key_id}")
+        if not verify_ledger_checkpoint(checkpoint, secret_key=secret_key, keyring=keyring):
+            raise ValueError("invalid ledger checkpoint signature")
+    return checkpoint
+
+
+def verify_ledger_against_checkpoint(
+    ledger: CalibrationAuditLedger,
+    checkpoint: SignedLedgerCheckpoint,
+    *,
+    secret_key: str | None = None,
+    keyring: OverrideKeyring | None = None,
+) -> tuple[bool, str | None]:
+    """Verify ``ledger`` integrity and confirm it extends ``checkpoint`` without truncation.
+
+    Returns ``(True, None)`` when valid, or ``(False, reason)`` on signature failure,
+    hash-chain tampering, tail truncation, or prefix replacement/fork.
+    """
+    if keyring is not None and keyring.key_for(checkpoint.key_id) is None:
+        return False, f"unknown ledger checkpoint key_id: {checkpoint.key_id}"
+    if not verify_ledger_checkpoint(checkpoint, secret_key=secret_key, keyring=keyring):
+        return False, "invalid ledger checkpoint signature"
+
+    chain_result = ledger.verify()
+    if not chain_result.valid:
+        return False, f"ledger hash-chain invalid: {chain_result.reason}"
+
+    entry_count = len(ledger.entries)
+    if entry_count < checkpoint.entry_count:
+        return (
+            False,
+            f"ledger truncated: expected at least {checkpoint.entry_count} entries, "
+            f"got {entry_count}",
+        )
+
+    if checkpoint.entry_count == 0:
+        if not hmac.compare_digest(checkpoint.tip_hash, GENESIS_HASH):
+            return False, "empty ledger checkpoint tip_hash must equal genesis hash"
+        return True, None
+
+    anchored_hash = ledger.entries[checkpoint.entry_count - 1].entry_hash
+    if not hmac.compare_digest(anchored_hash, checkpoint.tip_hash):
+        return (
+            False,
+            f"ledger prefix mismatch at seq={checkpoint.entry_count - 1}",
+        )
+    return True, None
