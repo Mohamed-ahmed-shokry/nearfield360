@@ -4360,3 +4360,50 @@ Phase 57 completes the UN R155 / ISO/SAE 21434 cybersecurity revocation and UN R
 | Self-cal compliance audit | `uv run nearfield360 selfcal audit` | 19/19 checks COMPLIANT |
 | Release audit | `uv run nearfield360 release audit` | passed (41 CLI groups) |
 | Local CI parity (lock, pre-commit, build, twine) | `uv lock --check`, `uv run pre-commit run --all-files --show-diff-on-failure`, `uv build`, `uv run twine check dist/*` | all passed |
+
+## Phase 58: Signed Audit Ledger Checkpoints (Anti-Truncation Anchoring) & Revocation Verification CLI
+
+**Status:** Completed
+**Repository Branch:** `phase/selfcal-ledger-checkpoint-crl-verify`
+**Test Suite:** 326 focused config + selfcal + CLI + pipeline tests passed (0 failures)
+**Type Checking:** `mypy --strict` clean (307 source files)
+**Linting & Style:** `ruff check .` and `ruff format --check .` clean (589 files)
+**CLI Command Groups:** 41 registered groups (`selfcal ledger-checkpoint`, `selfcal ledger-verify --checkpoint`, `selfcal crl-verify`, 21-check `selfcal audit`)
+
+---
+
+### 1. Milestone Objectives & Scope
+
+Phase 58 closes the tail-truncation / full-ledger-replacement gap in Phase 57's SHA-256 hash-chained audit ledger and adds standalone CRL verification to the CLI:
+
+1. **Signed Audit Ledger Checkpoints (`nearfield360.selfcal.checkpoint`)**:
+   - Added `SignedLedgerCheckpoint` Pydantic model and canonical payload serialization (`_canonical_checkpoint_bytes`).
+   - Implemented `create_ledger_checkpoint`, `verify_ledger_checkpoint`, `save_ledger_checkpoint`, `load_ledger_checkpoint`, and `verify_ledger_against_checkpoint` with both single-secret and `OverrideKeyring` support.
+   - Detects invalid/tampered checkpoint signatures, unknown `key_id`, internal hash-chain corruption, tail truncation (`entry_count < checkpoint.entry_count`), and prefix replacement/forks (`entries[checkpoint.entry_count - 1].entry_hash != checkpoint.tip_hash`), while permitting valid post-checkpoint appends.
+2. **Package Exports (`nearfield360.selfcal`)**:
+   - Exported `CHECKPOINT_SCHEMA_VERSION`, `SignedLedgerCheckpoint`, `create_ledger_checkpoint`, `load_ledger_checkpoint`, `save_ledger_checkpoint`, `verify_ledger_against_checkpoint`, and `verify_ledger_checkpoint`.
+3. **Self-Cal CLI & 21-Check Compliance Audit (`nearfield360.cli.selfcal`)**:
+   - Added `nearfield360 selfcal ledger-checkpoint` to sign and persist an anti-truncation checkpoint anchor from a verified ledger.
+   - Extended `nearfield360 selfcal ledger-verify` with optional `--checkpoint`, `--key`, and `--keyring` flags.
+   - Added `nearfield360 selfcal crl-verify` to inspect and cryptographically verify signed revocation lists on disk.
+   - Extended `nearfield360 selfcal audit` from 19 to 21 compliance checks covering checkpoint anti-truncation anchoring and CRL metadata tamper rejection.
+
+---
+
+### 2. Key Findings & Autonomous Decision Log
+
+1. **Decision**: Place checkpoint anchoring in a dedicated `nearfield360.selfcal.checkpoint` module instead of expanding `ledger.py`.
+   - *Rationale*: Keeps each security primitive focused and acyclic (`checkpoint.py` imports only `GENESIS_HASH` from `ledger.py` at runtime and `CalibrationAuditLedger`/`OverrideKeyring` under `TYPE_CHECKING`).
+2. **Decision**: Reuse `NEARFIELD360_SELFCAL_KEY` and `NEARFIELD360_SELFCAL_KEYRING` environment variables across `ledger-checkpoint`, `ledger-verify --checkpoint`, and `crl-verify`.
+   - *Rationale*: Consistent operator ergonomics and zero secret leakage into CLI command history when using envvars.
+
+---
+
+### 3. Verification & Quality Gates
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Focused config, selfcal, CLI & pipeline suite | `uv run pytest -q tests/unit/test_config.py tests/unit/selfcal tests/unit/test_selfcal_cli.py tests/unit/test_pipeline_selfcal.py tests/unit/test_pipeline_cli.py` | 326 passed (0 failures) |
+| Self-cal compliance audit | `uv run nearfield360 selfcal audit` | 21/21 checks COMPLIANT |
+| Release audit | `uv run nearfield360 release audit` | passed (41 CLI groups) |
+| Static analysis & formatting | `uv lock --check`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy` | all passed (589 files formatted, 307 source files strict-typed) |
