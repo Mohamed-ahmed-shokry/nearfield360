@@ -114,7 +114,7 @@ def test_cli_selfcal_audit_is_compliant(as_json: bool, tmp_path: Path) -> None:
     assert res.exit_code == 0
     saved = json.loads((tmp_path / "audit.json").read_text(encoding="utf-8"))
     assert saved["compliant"] is True
-    assert saved["passed_checks"] == saved["total_checks"] == 19
+    assert saved["passed_checks"] == saved["total_checks"] == 21
     assert ("COMPLIANT" in res.stdout) or as_json
 
 
@@ -484,3 +484,157 @@ def test_cli_selfcal_revoke_and_ledger_verify(tmp_path: Path) -> None:
     lv_bad = runner.invoke(app, ["selfcal", "ledger-verify", "-i", str(ledger_file)])
     assert lv_bad.exit_code == 1
     assert "TAMPERED" in lv_bad.stdout
+
+
+def test_cli_selfcal_ledger_checkpoint_and_crl_verify(tmp_path: Path) -> None:
+    from nearfield360.selfcal import CalibrationAuditLedger, LedgerEventType
+
+    key_v1 = "cli-cp-test-key-v1"
+    key_v2 = "cli-cp-test-key-v2"
+    keyring_v2 = f"k1={key_v1},k2={key_v2}"
+    ledger_file = tmp_path / "ledger.json"
+    cp_file = tmp_path / "checkpoint.json"
+    crl_file = tmp_path / "crl.json"
+
+    ledger = CalibrationAuditLedger()
+    ledger.append(vehicle_id="AVP-CP", event_type=LedgerEventType.PRELOADED, key_id="k1")
+    ledger.append(vehicle_id="AVP-CP", event_type=LedgerEventType.EXPORTED, key_id="k2")
+    ledger.save(ledger_file)
+
+    # Create checkpoint with keyring
+    cp_res = runner.invoke(
+        app,
+        [
+            "selfcal",
+            "ledger-checkpoint",
+            "-i",
+            str(ledger_file),
+            "-o",
+            str(cp_file),
+            "--keyring",
+            keyring_v2,
+            "--json",
+        ],
+    )
+    assert cp_res.exit_code == 0, cp_res.stdout
+    cp_data = json.loads(cp_res.stdout)
+    assert cp_data["verified"] is True
+    assert cp_data["checkpoint"]["entry_count"] == 2
+    assert cp_data["checkpoint"]["key_id"] == "k2"
+
+    # Missing key fails closed
+    assert (
+        runner.invoke(
+            app,
+            ["selfcal", "ledger-checkpoint", "-i", str(ledger_file), "-o", str(cp_file)],
+        ).exit_code
+        == 1
+    )
+    assert (
+        runner.invoke(
+            app,
+            ["selfcal", "ledger-verify", "-i", str(ledger_file), "--checkpoint", str(cp_file)],
+        ).exit_code
+        == 1
+    )
+
+    # Verify exact match + valid append
+    ok_res = runner.invoke(
+        app,
+        [
+            "selfcal",
+            "ledger-verify",
+            "-i",
+            str(ledger_file),
+            "--checkpoint",
+            str(cp_file),
+            "--keyring",
+            keyring_v2,
+            "--json",
+        ],
+    )
+    assert ok_res.exit_code == 0
+    assert json.loads(ok_res.stdout)["checkpoint_valid"] is True
+
+    ledger.append(vehicle_id="AVP-CP", event_type=LedgerEventType.REVOKED_REJECTED)
+    ledger.save(ledger_file)
+    append_res = runner.invoke(
+        app,
+        [
+            "selfcal",
+            "ledger-verify",
+            "-i",
+            str(ledger_file),
+            "--checkpoint",
+            str(cp_file),
+            "--keyring",
+            keyring_v2,
+        ],
+    )
+    assert append_res.exit_code == 0
+    assert "VALID" in append_res.stdout
+
+    # Truncated ledger fails against checkpoint
+    truncated_file = tmp_path / "truncated.json"
+    CalibrationAuditLedger(ledger.entries[:1]).save(truncated_file)
+    trunc_res = runner.invoke(
+        app,
+        [
+            "selfcal",
+            "ledger-verify",
+            "-i",
+            str(truncated_file),
+            "--checkpoint",
+            str(cp_file),
+            "--keyring",
+            keyring_v2,
+        ],
+    )
+    assert trunc_res.exit_code == 1
+    assert "truncated" in trunc_res.stdout
+
+    # Create CRL via revoke and verify with crl-verify
+    rev_res = runner.invoke(
+        app,
+        [
+            "selfcal",
+            "revoke",
+            "--revoke-key-id",
+            "k1",
+            "--reason",
+            "retired",
+            "--keyring",
+            keyring_v2,
+            "--output",
+            str(crl_file),
+        ],
+    )
+    assert rev_res.exit_code == 0
+
+    cv_ok = runner.invoke(
+        app,
+        ["selfcal", "crl-verify", "-i", str(crl_file), "--keyring", keyring_v2, "--json"],
+    )
+    assert cv_ok.exit_code == 0
+    cv_data = json.loads(cv_ok.stdout)
+    assert cv_data["valid"] is True
+    assert cv_data["entry_count"] == 1
+
+    # Unknown key_id in keyring fails closed
+    cv_bad_key = runner.invoke(
+        app,
+        ["selfcal", "crl-verify", "-i", str(crl_file), "--keyring", f"k1={key_v1}"],
+    )
+    assert cv_bad_key.exit_code == 1
+    assert "INVALID" in cv_bad_key.stdout
+
+    # Tampered CRL fails closed
+    raw_crl = json.loads(crl_file.read_text(encoding="utf-8"))
+    raw_crl["issuer"] = "EVIL-ISSUER"
+    crl_file.write_text(json.dumps(raw_crl), encoding="utf-8")
+    cv_tampered = runner.invoke(
+        app,
+        ["selfcal", "crl-verify", "-i", str(crl_file), "--keyring", keyring_v2],
+    )
+    assert cv_tampered.exit_code == 1
+    assert "INVALID" in cv_tampered.stdout
