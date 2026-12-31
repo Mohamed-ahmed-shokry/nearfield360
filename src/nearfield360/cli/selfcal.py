@@ -21,6 +21,7 @@ from nearfield360.selfcal.checkpoint import (
     create_ledger_checkpoint,
     load_ledger_checkpoint,
     save_ledger_checkpoint,
+    verify_ledger_against_checkpoint,
 )
 from nearfield360.selfcal.compensation import (
     ExtrinsicCompensationManager,
@@ -1156,31 +1157,88 @@ def ledger_verify(
             help="Path to the hash-chained calibration audit ledger JSON file.",
         ),
     ],
+    checkpoint_path: Annotated[
+        Path | None,
+        typer.Option(
+            "--checkpoint",
+            resolve_path=True,
+            help="Optional signed checkpoint anchor JSON to detect truncation or prefix forks.",
+        ),
+    ] = None,
+    secret_key: Annotated[
+        str | None,
+        typer.Option(
+            "--key",
+            envvar="NEARFIELD360_SELFCAL_KEY",
+            help="HMAC secret key for verifying --checkpoint.",
+        ),
+    ] = None,
+    keyring_spec: Annotated[
+        str | None,
+        typer.Option(
+            "--keyring",
+            envvar="NEARFIELD360_SELFCAL_KEYRING",
+            help="Keyring spec 'active_id:id1=secret1,id2=secret2' for verifying --checkpoint.",
+        ),
+    ] = None,
     as_json: JsonOption = False,
 ) -> None:
-    """Verify cryptographic SHA-256 hash-chain integrity of a calibration audit ledger."""
+    """Verify SHA-256 hash-chain integrity and optional signed checkpoint anchor."""
     try:
         ledger = CalibrationAuditLedger.load(input_path, require_valid=False)
+        keyring = OverrideKeyring.from_cli_spec(keyring_spec) if keyring_spec else None
+        checkpoint = None
+        if checkpoint_path is not None:
+            if keyring is None and not secret_key:
+                raise ValueError(
+                    "provide --key (NEARFIELD360_SELFCAL_KEY) or "
+                    "--keyring (NEARFIELD360_SELFCAL_KEYRING) when using --checkpoint"
+                )
+            checkpoint = load_ledger_checkpoint(
+                checkpoint_path,
+                secret_key=secret_key,
+                keyring=keyring,
+                require_verified=False,
+            )
     except (ArtifactError, OSError, ValueError) as exc:
         typer.secho(f"SelfCal ledger error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=1) from None
 
     result = ledger.verify()
+    checkpoint_ok: bool | None = None
+    checkpoint_reason: str | None = None
+    if checkpoint is not None:
+        checkpoint_ok, checkpoint_reason = verify_ledger_against_checkpoint(
+            ledger,
+            checkpoint,
+            secret_key=secret_key,
+            keyring=keyring,
+        )
+
+    overall_valid = result.valid and (checkpoint_ok is not False)
     payload: dict[str, Any] = {
         "input_path": str(input_path),
         **result.model_dump(mode="json"),
+        "valid": overall_valid,
     }
+    if checkpoint_path is not None:
+        payload["checkpoint_path"] = str(checkpoint_path)
+        payload["checkpoint_valid"] = checkpoint_ok
+        payload["checkpoint_reason"] = checkpoint_reason
+
     if as_json:
         console.print_json(data=payload)
     else:
-        status_label = "[green]VALID[/green]" if result.valid else "[red]TAMPERED[/red]"
+        status_label = "[green]VALID[/green]" if overall_valid else "[red]TAMPERED[/red]"
         console.print(
             f"Calibration Audit Ledger ({input_path}): {status_label} "
             f"(entries={result.entry_count}, tip={(result.tip_hash or 'genesis')[:12]}...)"
         )
         if not result.valid and result.reason:
             console.print(f"  Failure at seq={result.first_broken_seq}: {result.reason}")
-    if not result.valid:
+        if checkpoint_ok is False and checkpoint_reason:
+            console.print(f"  Checkpoint failure: {checkpoint_reason}")
+    if not overall_valid:
         raise typer.Exit(code=1)
 
 
