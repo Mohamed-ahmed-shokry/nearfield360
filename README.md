@@ -1745,9 +1745,12 @@ uv run nearfield360 selfcal revoke --override outputs/selfcal_override.json --re
 uv run nearfield360 selfcal crl-verify --input outputs/selfcal_crl.json --keyring "k1=<old-hmac-key>,k2=<new-hmac-key>" --json
 uv run nearfield360 selfcal ledger-checkpoint --input outputs/selfcal_ledger.json --output outputs/selfcal_ledger.checkpoint.json --keyring "k1=<old-hmac-key>,k2=<new-hmac-key>" --json
 uv run nearfield360 selfcal ledger-verify --input outputs/selfcal_ledger.json --checkpoint outputs/selfcal_ledger.checkpoint.json --keyring "k1=<old-hmac-key>,k2=<new-hmac-key>" --json
+uv run nearfield360 selfcal ledger-query --input outputs/selfcal_ledger.json --event-type REVOKED_REJECTED --json
+uv run nearfield360 selfcal bundle-export --ledger outputs/selfcal_ledger.json --checkpoint outputs/selfcal_ledger.checkpoint.json --crl outputs/selfcal_crl.json --keyring "k1=<old-hmac-key>,k2=<new-hmac-key>" --output outputs/selfcal_bundle.json --json
+uv run nearfield360 selfcal bundle-verify --input outputs/selfcal_bundle.json --keyring "k1=<old-hmac-key>,k2=<new-hmac-key>" --json
 ```
 
-Audit the subsystem (21 checks), including end-to-end accuracy checks on 20% outlier landmarks, pixel-space ICP, semantic-mask ICP, atomic compensation with rollback, multi-camera cross-view consistency, HMAC tamper rejection, `SurroundSelfCalStage` override warm-start & cross-view verification, keyring rotation & expiry enforcement, cross-view auto-rollback guard, signed revocation list (CRL) enforcement & verification, hash-chained audit ledger verification, and signed anti-truncation ledger checkpoints:
+Audit the subsystem (23 checks), including end-to-end accuracy checks on 20% outlier landmarks, pixel-space ICP, semantic-mask ICP, atomic compensation with rollback, multi-camera cross-view consistency, HMAC tamper rejection, `SurroundSelfCalStage` override warm-start & cross-view verification, keyring rotation & expiry enforcement, cross-view auto-rollback guard, signed revocation list (CRL) enforcement & verification, hash-chained audit ledger verification, signed anti-truncation ledger checkpoints, forensic ledger querying, and signed compliance bundle verification:
 
 ```powershell
 uv run nearfield360 selfcal audit

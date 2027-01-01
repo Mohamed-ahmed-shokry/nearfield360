@@ -34,6 +34,15 @@ from nearfield360.selfcal.crossview import (
     synthesize_crossview_correspondences,
 )
 from nearfield360.selfcal.estimator import ExtrinsicSelfCalibrator
+from nearfield360.selfcal.forensics import (
+    LedgerQueryFilter,
+    build_forensic_bundle,
+    filter_ledger_entries,
+    load_forensic_bundle,
+    save_forensic_bundle,
+    summarize_ledger_entries,
+    verify_forensic_bundle,
+)
 from nearfield360.selfcal.icp import ImageLandmarkCalibrator
 from nearfield360.selfcal.ledger import (
     CalibrationAuditLedger,
@@ -738,6 +747,27 @@ def selfcal_audit(
             keyring=audit_ring,
         )
     )
+    query_matched = filter_ledger_entries(
+        audit_ledger.entries, LedgerQueryFilter(event_types=(LedgerEventType.EXPORTED,))
+    )
+    query_summary = summarize_ledger_entries(query_matched, total_scanned=len(audit_ledger.entries))
+    forensic_query_ok = (
+        query_summary.total_scanned == 2
+        and query_summary.matched_count == 1
+        and query_summary.event_counts == {"EXPORTED": 1}
+    )
+    audit_bundle = build_forensic_bundle(
+        audit_ledger,
+        audit_checkpoint,
+        revocation_list=audit_crl,
+        keyring=audit_ring,
+    )
+    bundle_ok = (
+        verify_forensic_bundle(audit_bundle, keyring=audit_ring)[0]
+        and not verify_forensic_bundle(
+            audit_bundle.model_copy(update={"issuer": "TAMPERED-BUNDLE"}), keyring=audit_ring
+        )[0]
+    )
     checks = [
         (
             "Drift thresholds strictly ordered",
@@ -798,6 +828,14 @@ def selfcal_audit(
         (
             "CRL verification accepts valid revocation lists and rejects metadata tampering",
             crl_verify_ok,
+        ),
+        (
+            "Forensic ledger query filters events and computes accurate summary counts",
+            forensic_query_ok,
+        ),
+        (
+            "Signed forensic compliance bundle seals ledger, checkpoint, and CRL against tampering",
+            bundle_ok,
         ),
     ]
     compliant = all(passed for _, passed in checks)
@@ -1423,6 +1461,271 @@ def crl_verify(
         console.print(
             f"Signed Revocation List ({input_path}): {status_label} "
             f"(entries={len(crl.entries)}, issuer={crl.issuer}, key_id={crl.key_id})"
+        )
+        if not valid and reason:
+            console.print(f"  Failure: {reason}")
+    if not valid:
+        raise typer.Exit(code=1)
+
+
+@selfcal_app.command("ledger-query")
+def ledger_query(
+    input_path: Annotated[
+        Path,
+        typer.Option(
+            "--input",
+            "-i",
+            resolve_path=True,
+            help="Path to the hash-chained calibration audit ledger JSON file.",
+        ),
+    ],
+    vehicle_id: Annotated[
+        str | None,
+        typer.Option("--vehicle-id", help="Filter entries matching this vehicle ID."),
+    ] = None,
+    event_types: Annotated[
+        list[LedgerEventType] | None,
+        typer.Option("--event-type", help="Filter entries matching event type (repeatable)."),
+    ] = None,
+    key_id: Annotated[
+        str | None,
+        typer.Option("--key-id", help="Filter entries signed with this key ID."),
+    ] = None,
+    camera: Annotated[
+        str | None,
+        typer.Option("--camera", help="Filter entries involving this camera ID (e.g. FV)."),
+    ] = None,
+    since_utc: Annotated[
+        str | None,
+        typer.Option("--since-utc", help="Include entries at or after this ISO-8601 UTC time."),
+    ] = None,
+    until_utc: Annotated[
+        str | None,
+        typer.Option("--until-utc", help="Include entries at or before this ISO-8601 UTC time."),
+    ] = None,
+    as_json: JsonOption = False,
+) -> None:
+    """Filter and summarize calibration audit ledger entries for forensic investigation."""
+    try:
+        ledger = CalibrationAuditLedger.load(input_path, require_valid=True)
+        query = LedgerQueryFilter(
+            vehicle_id=vehicle_id,
+            event_types=tuple(event_types or ()),
+            key_id=key_id,
+            camera=camera,
+            since_utc=since_utc,
+            until_utc=until_utc,
+        )
+        matched = filter_ledger_entries(ledger.entries, query)
+        summary = summarize_ledger_entries(matched, total_scanned=len(ledger.entries))
+    except (ArtifactError, OSError, ValueError) as exc:
+        typer.secho(f"SelfCal ledger-query error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from None
+
+    payload: dict[str, Any] = {
+        "input_path": str(input_path),
+        "summary": summary.model_dump(mode="json"),
+        "entries": [entry.model_dump(mode="json") for entry in matched],
+    }
+    if as_json:
+        console.print_json(data=payload)
+        return
+    table = Table(title=f"Audit Ledger Query ({summary.matched_count}/{summary.total_scanned})")
+    table.add_column("Seq", justify="right")
+    table.add_column("Timestamp UTC")
+    table.add_column("Vehicle")
+    table.add_column("Event")
+    table.add_column("Key")
+    table.add_column("Cameras")
+    for entry in matched:
+        table.add_row(
+            str(entry.seq),
+            entry.timestamp_utc,
+            entry.vehicle_id,
+            entry.event_type.value,
+            entry.key_id or "-",
+            ",".join(entry.cameras) or "-",
+        )
+    console.print(table)
+
+
+@selfcal_app.command("bundle-export")
+def bundle_export(
+    ledger_path: Annotated[
+        Path,
+        typer.Option(
+            "--ledger",
+            resolve_path=True,
+            help="Path to the hash-chained calibration audit ledger JSON file.",
+        ),
+    ],
+    checkpoint_path: Annotated[
+        Path,
+        typer.Option(
+            "--checkpoint",
+            resolve_path=True,
+            help="Path to the signed anti-truncation ledger checkpoint JSON file.",
+        ),
+    ],
+    output: Annotated[
+        Path,
+        typer.Option(
+            "--output",
+            "-o",
+            resolve_path=True,
+            help="Destination JSON path for the sealed forensic compliance bundle.",
+        ),
+    ],
+    crl_path: Annotated[
+        Path | None,
+        typer.Option(
+            "--crl",
+            resolve_path=True,
+            help="Optional signed revocation list (CRL) JSON file to include in the bundle.",
+        ),
+    ] = None,
+    secret_key: Annotated[
+        str | None,
+        typer.Option(
+            "--key",
+            envvar="NEARFIELD360_SELFCAL_KEY",
+            help="HMAC secret key for verifying inputs and sealing the bundle.",
+        ),
+    ] = None,
+    keyring_spec: Annotated[
+        str | None,
+        typer.Option(
+            "--keyring",
+            envvar="NEARFIELD360_SELFCAL_KEYRING",
+            help="Keyring spec 'active_id:id1=secret1,id2=secret2' for rotated signing keys.",
+        ),
+    ] = None,
+    key_id: Annotated[
+        str | None,
+        typer.Option("--key-id", help="Explicit key ID to record/select from keyring."),
+    ] = None,
+    issuer: Annotated[
+        str,
+        typer.Option("--issuer", help="Issuer identifier recorded in the compliance bundle."),
+    ] = "NEARFIELD360-DSSAD",
+    as_json: JsonOption = False,
+) -> None:
+    """Seal an audit ledger, checkpoint, and optional CRL into a signed compliance bundle."""
+    try:
+        keyring = OverrideKeyring.from_cli_spec(keyring_spec) if keyring_spec else None
+        if keyring is None and not secret_key:
+            raise ValueError(
+                "provide --key (NEARFIELD360_SELFCAL_KEY) or "
+                "--keyring (NEARFIELD360_SELFCAL_KEYRING)"
+            )
+        ledger = CalibrationAuditLedger.load(ledger_path, require_valid=True)
+        checkpoint = load_ledger_checkpoint(checkpoint_path, secret_key=secret_key, keyring=keyring)
+        crl = (
+            load_revocation_list(crl_path, secret_key=secret_key, keyring=keyring)
+            if crl_path is not None
+            else None
+        )
+        bundle = build_forensic_bundle(
+            ledger,
+            checkpoint,
+            revocation_list=crl,
+            issuer=issuer,
+            secret_key=secret_key,
+            keyring=keyring,
+            key_id=key_id,
+        )
+        save_forensic_bundle(output, bundle, overwrite=True)
+        verified = load_forensic_bundle(output, secret_key=secret_key, keyring=keyring)
+    except (ArtifactError, OSError, ValueError) as exc:
+        typer.secho(f"SelfCal bundle-export error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from None
+
+    payload: dict[str, Any] = {
+        "output_path": str(output),
+        "verified": True,
+        "entry_count": verified.ledger_entry_count,
+        "tip_hash": verified.ledger_tip_hash,
+        "has_crl": verified.revocation_list is not None,
+        "key_id": verified.key_id,
+        "payload_sha256": verified.payload_sha256,
+    }
+    if as_json:
+        console.print_json(data=payload)
+        return
+    console.print(
+        f"Sealed forensic bundle written to [bold]{output}[/bold] "
+        f"(entries={verified.ledger_entry_count}, crl={verified.revocation_list is not None}, "
+        f"[green]SEALED[/green])"
+    )
+
+
+@selfcal_app.command("bundle-verify")
+def bundle_verify(
+    input_path: Annotated[
+        Path,
+        typer.Option(
+            "--input",
+            "-i",
+            resolve_path=True,
+            help="Path to the sealed forensic compliance bundle JSON file.",
+        ),
+    ],
+    secret_key: Annotated[
+        str | None,
+        typer.Option(
+            "--key",
+            envvar="NEARFIELD360_SELFCAL_KEY",
+            help="HMAC secret key for verifying the compliance bundle.",
+        ),
+    ] = None,
+    keyring_spec: Annotated[
+        str | None,
+        typer.Option(
+            "--keyring",
+            envvar="NEARFIELD360_SELFCAL_KEYRING",
+            help="Keyring spec 'active_id:id1=secret1,id2=secret2' for rotated signing keys.",
+        ),
+    ] = None,
+    as_json: JsonOption = False,
+) -> None:
+    """Verify a sealed compliance bundle's HMAC, ledger chain, checkpoint, and optional CRL."""
+    try:
+        keyring = OverrideKeyring.from_cli_spec(keyring_spec) if keyring_spec else None
+        if keyring is None and not secret_key:
+            raise ValueError(
+                "provide --key (NEARFIELD360_SELFCAL_KEY) or "
+                "--keyring (NEARFIELD360_SELFCAL_KEYRING)"
+            )
+        bundle = load_forensic_bundle(
+            input_path,
+            secret_key=secret_key,
+            keyring=keyring,
+            require_verified=False,
+        )
+    except (ArtifactError, OSError, ValueError) as exc:
+        typer.secho(f"SelfCal bundle-verify error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from None
+
+    valid, reason = verify_forensic_bundle(bundle, secret_key=secret_key, keyring=keyring)
+    payload: dict[str, Any] = {
+        "input_path": str(input_path),
+        "valid": valid,
+        "reason": reason,
+        "issuer": bundle.issuer,
+        "key_id": bundle.key_id,
+        "exported_utc": bundle.exported_utc,
+        "entry_count": bundle.ledger_entry_count,
+        "tip_hash": bundle.ledger_tip_hash,
+        "has_crl": bundle.revocation_list is not None,
+    }
+    if as_json:
+        console.print_json(data=payload)
+    else:
+        status_label = "[green]VALID[/green]" if valid else "[red]INVALID[/red]"
+        console.print(
+            f"Forensic Compliance Bundle ({input_path}): {status_label} "
+            f"(entries={bundle.ledger_entry_count}, crl={bundle.revocation_list is not None}, "
+            f"issuer={bundle.issuer})"
         )
         if not valid and reason:
             console.print(f"  Failure: {reason}")

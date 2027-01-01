@@ -4440,3 +4440,51 @@ Phase 59 wires automatic anti-truncation checkpoint verification and advancement
 | Self-cal compliance audit | `uv run nearfield360 selfcal audit` | 21/21 checks COMPLIANT |
 | Release audit | `uv run nearfield360 release audit` | passed (41 CLI groups) |
 | Static analysis & formatting | `uv lock --check`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy` | all passed (589 files formatted, 307 source files strict-typed) |
+
+## Phase 60: Self-Calibration Forensic Ledger Query & Signed Compliance Bundle
+
+**Status:** Completed
+**Repository Branch:** `phase/selfcal-forensic-query-bundle` (stacked on Phase 59 `87a7df9`)
+**Test Suite:** 340 focused config + selfcal + CLI + pipeline tests passed (0 failures)
+**Type Checking:** `mypy --strict` clean (308 source files)
+**Linting & Style:** `ruff check .` and `ruff format --check .` clean (591 files)
+**CLI Command Groups:** 41 registered groups (`selfcal ledger-query`, `selfcal bundle-export`, `selfcal bundle-verify`, 23-check `selfcal audit`)
+
+---
+
+### 1. Milestone Objectives & Scope
+
+Phase 60 adds structured forensic investigation and offline portable compliance bundling for UN R157 DSSAD / UN R155 self-calibration records:
+
+1. **Forensic Query Helpers (`nearfield360.selfcal.forensics`)**:
+   - Implemented `parse_utc_timestamp` with strict timezone enforcement (rejects naive or blank strings).
+   - Added `LedgerQueryFilter`, `LedgerQuerySummary`, `filter_ledger_entries`, and `summarize_ledger_entries` supporting filtering by `vehicle_id`, `event_types`, `key_id`, `camera`, `since_utc`, and `until_utc`.
+2. **Signed Compliance Bundle (`nearfield360.selfcal.forensics`)**:
+   - Added `FORENSIC_BUNDLE_SCHEMA_VERSION`, `SelfCalForensicBundle`, `build_forensic_bundle`, `verify_forensic_bundle`, `save_forensic_bundle`, and `load_forensic_bundle`.
+   - Cross-verifies ledger hash chain, signed checkpoint anchor, optional signed revocation list (CRL), component counts/tip hashes, and canonical bundle HMAC-SHA256 (single secret and `OverrideKeyring`).
+3. **CLI & 23-Check Audit (`nearfield360.cli.selfcal`)**:
+   - Added `selfcal ledger-query` (JSON + Rich table output), `selfcal bundle-export`, and `selfcal bundle-verify`.
+   - Extended `selfcal audit` from 21 to 23 compliance checks covering forensic query filtering/summary and signed compliance bundle tamper rejection.
+
+---
+
+### 2. Decision Log
+
+1. **Decision**: Require timezone-aware ISO-8601 timestamps in `parse_utc_timestamp` and `LedgerQueryFilter`.
+   - *Rationale*: Eliminates silent local-timezone skew during cross-region incident reconstruction.
+2. **Decision**: Re-verify the entire ledger hash chain, checkpoint anchor, and optional CRL inside `verify_forensic_bundle` even after the bundle's own HMAC passes.
+   - *Rationale*: Defense in depth prevents a re-signed bundle from carrying an internally inconsistent ledger, truncated checkpoint, or invalid CRL.
+3. **Decision**: Keep PR #48 stacked cleanly on PR #47 (`phase/pipeline-selfcal-ledger-checkpoint`) rather than mixing Phase 60 into an open PR.
+   - *Rationale*: Preserves small, independently reviewable PR diffs across the stack (#46 → #47 → #48).
+
+---
+
+### 3. CI & Validation Log
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Focused config, selfcal, CLI & pipeline suite | `uv run pytest -q tests/unit/test_config.py tests/unit/selfcal tests/unit/test_selfcal_cli.py tests/unit/test_pipeline_selfcal.py tests/unit/test_pipeline_cli.py` | 340 passed (0 failures) |
+| Self-cal compliance audit | `uv run nearfield360 selfcal audit` | 23/23 checks COMPLIANT |
+| Release audit | `uv run nearfield360 release audit` | passed (41 CLI groups) |
+| Static analysis & formatting | `uv lock --check`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy` | all passed (591 files formatted, 308 source files strict-typed) |
+| Build & metadata | `uv build`, `uv run twine check dist/*` | sdist + wheel passed |
