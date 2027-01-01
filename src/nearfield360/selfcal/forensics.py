@@ -87,3 +87,30 @@ def filter_ledger_entries(
                 continue
         matched.append(entry)
     return matched
+
+
+def summarize_ledger_entries(
+    matched: Sequence[CalibrationLedgerEntry],
+    *,
+    total_scanned: int,
+) -> LedgerQuerySummary:
+    """Summarize event counts, vehicles, cameras, and time bounds for matched entries."""
+    if total_scanned < len(matched):
+        raise ValueError("total_scanned must be >= len(matched)")
+    counts: dict[str, int] = {}
+    vehicles: set[str] = set()
+    cameras: set[str] = set()
+    for entry in matched:
+        counts[entry.event_type.value] = counts.get(entry.event_type.value, 0) + 1
+        vehicles.add(entry.vehicle_id)
+        cameras.update(entry.cameras)
+    timestamps = [entry.timestamp_utc for entry in matched]
+    return LedgerQuerySummary(
+        total_scanned=total_scanned,
+        matched_count=len(matched),
+        event_counts=dict(sorted(counts.items())),
+        vehicle_ids=sorted(vehicles),
+        cameras=sorted(cameras),
+        first_timestamp_utc=min(timestamps, key=parse_utc_timestamp) if timestamps else None,
+        last_timestamp_utc=max(timestamps, key=parse_utc_timestamp) if timestamps else None,
+    )
