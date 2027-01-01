@@ -34,6 +34,11 @@ from nearfield360.selfcal.crossview import (
     synthesize_crossview_correspondences,
 )
 from nearfield360.selfcal.estimator import ExtrinsicSelfCalibrator
+from nearfield360.selfcal.forensics import (
+    LedgerQueryFilter,
+    filter_ledger_entries,
+    summarize_ledger_entries,
+)
 from nearfield360.selfcal.icp import ImageLandmarkCalibrator
 from nearfield360.selfcal.ledger import (
     CalibrationAuditLedger,
@@ -1428,3 +1433,84 @@ def crl_verify(
             console.print(f"  Failure: {reason}")
     if not valid:
         raise typer.Exit(code=1)
+
+
+@selfcal_app.command("ledger-query")
+def ledger_query(
+    input_path: Annotated[
+        Path,
+        typer.Option(
+            "--input",
+            "-i",
+            resolve_path=True,
+            help="Path to the hash-chained calibration audit ledger JSON file.",
+        ),
+    ],
+    vehicle_id: Annotated[
+        str | None,
+        typer.Option("--vehicle-id", help="Filter entries matching this vehicle ID."),
+    ] = None,
+    event_types: Annotated[
+        list[LedgerEventType] | None,
+        typer.Option("--event-type", help="Filter entries matching event type (repeatable)."),
+    ] = None,
+    key_id: Annotated[
+        str | None,
+        typer.Option("--key-id", help="Filter entries signed with this key ID."),
+    ] = None,
+    camera: Annotated[
+        str | None,
+        typer.Option("--camera", help="Filter entries involving this camera ID (e.g. FV)."),
+    ] = None,
+    since_utc: Annotated[
+        str | None,
+        typer.Option("--since-utc", help="Include entries at or after this ISO-8601 UTC time."),
+    ] = None,
+    until_utc: Annotated[
+        str | None,
+        typer.Option("--until-utc", help="Include entries at or before this ISO-8601 UTC time."),
+    ] = None,
+    as_json: JsonOption = False,
+) -> None:
+    """Filter and summarize calibration audit ledger entries for forensic investigation."""
+    try:
+        ledger = CalibrationAuditLedger.load(input_path, require_valid=True)
+        query = LedgerQueryFilter(
+            vehicle_id=vehicle_id,
+            event_types=tuple(event_types or ()),
+            key_id=key_id,
+            camera=camera,
+            since_utc=since_utc,
+            until_utc=until_utc,
+        )
+        matched = filter_ledger_entries(ledger.entries, query)
+        summary = summarize_ledger_entries(matched, total_scanned=len(ledger.entries))
+    except (ArtifactError, OSError, ValueError) as exc:
+        typer.secho(f"SelfCal ledger-query error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from None
+
+    payload: dict[str, Any] = {
+        "input_path": str(input_path),
+        "summary": summary.model_dump(mode="json"),
+        "entries": [entry.model_dump(mode="json") for entry in matched],
+    }
+    if as_json:
+        console.print_json(data=payload)
+        return
+    table = Table(title=f"Audit Ledger Query ({summary.matched_count}/{summary.total_scanned})")
+    table.add_column("Seq", justify="right")
+    table.add_column("Timestamp UTC")
+    table.add_column("Vehicle")
+    table.add_column("Event")
+    table.add_column("Key")
+    table.add_column("Cameras")
+    for entry in matched:
+        table.add_row(
+            str(entry.seq),
+            entry.timestamp_utc,
+            entry.vehicle_id,
+            entry.event_type.value,
+            entry.key_id or "-",
+            ",".join(entry.cameras) or "-",
+        )
+    console.print(table)
