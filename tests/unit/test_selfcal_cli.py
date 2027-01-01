@@ -694,3 +694,132 @@ def test_cli_selfcal_ledger_query(tmp_path: Path) -> None:
         ["selfcal", "ledger-query", "-i", str(ledger_file), "--since-utc", "not-a-time"],
     )
     assert q_bad.exit_code == 1
+
+
+def test_cli_selfcal_bundle_export_and_verify(tmp_path: Path) -> None:
+    from nearfield360.selfcal import CalibrationAuditLedger, LedgerEventType
+
+    key_v1 = "cli-bundle-test-key-v1"
+    key_v2 = "cli-bundle-test-key-v2"
+    keyring_spec = f"k1={key_v1},k2={key_v2}"
+    ledger_file = tmp_path / "b_ledger.json"
+    cp_file = tmp_path / "b_checkpoint.json"
+    crl_file = tmp_path / "b_crl.json"
+    bundle_file = tmp_path / "b_bundle.json"
+
+    ledger = CalibrationAuditLedger()
+    ledger.append(vehicle_id="AVP-B1", event_type=LedgerEventType.PRELOADED, key_id="k1")
+    ledger.save(ledger_file)
+
+    assert (
+        runner.invoke(
+            app,
+            [
+                "selfcal",
+                "ledger-checkpoint",
+                "-i",
+                str(ledger_file),
+                "-o",
+                str(cp_file),
+                "--keyring",
+                keyring_spec,
+            ],
+        ).exit_code
+        == 0
+    )
+    assert (
+        runner.invoke(
+            app,
+            [
+                "selfcal",
+                "revoke",
+                "--revoke-key-id",
+                "k0",
+                "--reason",
+                "retired",
+                "--keyring",
+                keyring_spec,
+                "--output",
+                str(crl_file),
+            ],
+        ).exit_code
+        == 0
+    )
+
+    # Missing key fails closed
+    assert (
+        runner.invoke(
+            app,
+            [
+                "selfcal",
+                "bundle-export",
+                "--ledger",
+                str(ledger_file),
+                "--checkpoint",
+                str(cp_file),
+                "-o",
+                str(bundle_file),
+            ],
+        ).exit_code
+        == 1
+    )
+
+    exp = runner.invoke(
+        app,
+        [
+            "selfcal",
+            "bundle-export",
+            "--ledger",
+            str(ledger_file),
+            "--checkpoint",
+            str(cp_file),
+            "--crl",
+            str(crl_file),
+            "--keyring",
+            keyring_spec,
+            "-o",
+            str(bundle_file),
+            "--json",
+        ],
+    )
+    assert exp.exit_code == 0, exp.stdout
+    exp_data = json.loads(exp.stdout)
+    assert exp_data["verified"] is True
+    assert exp_data["has_crl"] is True
+    assert exp_data["entry_count"] == 1
+
+    ver_ok = runner.invoke(
+        app,
+        [
+            "selfcal",
+            "bundle-verify",
+            "-i",
+            str(bundle_file),
+            "--keyring",
+            keyring_spec,
+            "--json",
+        ],
+    )
+    assert ver_ok.exit_code == 0
+    assert json.loads(ver_ok.stdout)["valid"] is True
+
+    ver_text = runner.invoke(
+        app,
+        ["selfcal", "bundle-verify", "-i", str(bundle_file), "--keyring", keyring_spec],
+    )
+    assert ver_text.exit_code == 0
+    assert "VALID" in ver_text.stdout
+
+    # Missing key on verify fails closed
+    assert runner.invoke(app, ["selfcal", "bundle-verify", "-i", str(bundle_file)]).exit_code == 1
+
+    # Tampered bundle fails closed
+    raw = json.loads(bundle_file.read_text(encoding="utf-8"))
+    raw["issuer"] = "TAMPERED-ISSUER"
+    bundle_file.write_text(json.dumps(raw), encoding="utf-8")
+    ver_bad = runner.invoke(
+        app,
+        ["selfcal", "bundle-verify", "-i", str(bundle_file), "--keyring", keyring_spec],
+    )
+    assert ver_bad.exit_code == 1
+    assert "INVALID" in ver_bad.stdout
