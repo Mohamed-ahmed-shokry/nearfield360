@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
@@ -136,3 +137,32 @@ class SelfCalForensicBundle(BaseModel):
     revocation_list: SignedRevocationList | None = None
     payload_sha256: str = Field(..., min_length=64, max_length=64)
     hmac_sha256: str = Field(..., min_length=64, max_length=64)
+
+
+def _canonical_bundle_bytes(
+    *,
+    schema_version: str,
+    issuer: str,
+    exported_utc: str,
+    ledger_entry_count: int,
+    ledger_tip_hash: str,
+    ledger_entries: Sequence[CalibrationLedgerEntry],
+    checkpoint: SignedLedgerCheckpoint,
+    revocation_list: SignedRevocationList | None,
+    key_id: str | None = None,
+) -> bytes:
+    payload: dict[str, object] = {
+        "schema_version": schema_version,
+        "issuer": issuer,
+        "exported_utc": exported_utc,
+        "ledger_entry_count": ledger_entry_count,
+        "ledger_tip_hash": ledger_tip_hash,
+        "ledger_entries": [entry.model_dump(mode="json") for entry in ledger_entries],
+        "checkpoint": checkpoint.model_dump(mode="json"),
+        "revocation_list": (
+            None if revocation_list is None else revocation_list.model_dump(mode="json")
+        ),
+    }
+    if key_id is not None:
+        payload["key_id"] = key_id
+    return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
