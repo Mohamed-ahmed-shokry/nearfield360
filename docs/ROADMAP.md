@@ -3071,11 +3071,11 @@ Phase 59 wires automatic checkpoint verification and advancement directly into `
 
 ### 3. Micro-Task Breakdown
 
-1. [ ] `docs(roadmap): define Phase 59 pipeline automatic ledger checkpoint anchoring`
-2. [ ] `feat(selfcal): add checkpoint telemetry fields to PipelineSelfCalReport and summary`
-3. [ ] `feat(pipeline): add --selfcal-ledger-checkpoint CLI option`
-4. [ ] `feat(pipeline): verify and advance signed ledger checkpoint in pipeline run`
-5. [ ] `test(pipeline): verify pipeline checkpoint anchoring, append, and truncation fail-closed`
-6. [ ] `docs(readme): document --selfcal-ledger-checkpoint pipeline usage`
-7. [ ] `docs(progress): record Phase 59 implementation, Decision Log, and quality gates`
-8. [ ] `docs(roadmap): mark Phase 59 micro-tasks and acceptance criteria completed`
+1. [x] `docs(roadmap): define Phase 59 pipeline automatic ledger checkpoint anchoring`
+2. [x] `feat(selfcal): add checkpoint telemetry fields to PipelineSelfCalReport and summary`
+3. [x] `feat(pipeline): add --selfcal-ledger-checkpoint CLI option`
+4. [x] `feat(pipeline): verify and advance signed ledger checkpoint in pipeline run`
+5. [x] `test(pipeline): verify pipeline checkpoint anchoring, append, and truncation fail-closed`
+6. [x] `docs(readme): document --selfcal-ledger-checkpoint pipeline usage`
+7. [x] `docs(progress): record Phase 59 implementation, Decision Log, and quality gates`
+8. [x] `docs(roadmap): mark Phase 59 micro-tasks and acceptance criteria completed`
