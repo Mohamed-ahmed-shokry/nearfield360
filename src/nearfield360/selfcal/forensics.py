@@ -7,7 +7,11 @@ from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from nearfield360.selfcal.checkpoint import SignedLedgerCheckpoint
 from nearfield360.selfcal.ledger import CalibrationLedgerEntry, LedgerEventType
+from nearfield360.selfcal.revocation import SignedRevocationList
+
+FORENSIC_BUNDLE_SCHEMA_VERSION = "1.0"
 
 
 def parse_utc_timestamp(raw: str) -> datetime:
@@ -114,3 +118,21 @@ def summarize_ledger_entries(
         first_timestamp_utc=min(timestamps, key=parse_utc_timestamp) if timestamps else None,
         last_timestamp_utc=max(timestamps, key=parse_utc_timestamp) if timestamps else None,
     )
+
+
+class SelfCalForensicBundle(BaseModel):
+    """Portable HMAC-SHA256-sealed UN R157 DSSAD / UN R155 compliance bundle."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_version: str = Field(default=FORENSIC_BUNDLE_SCHEMA_VERSION, min_length=1)
+    issuer: str = Field(..., min_length=1)
+    exported_utc: str = Field(..., min_length=1)
+    key_id: str | None = Field(default=None, min_length=1)
+    ledger_entry_count: int = Field(..., ge=0)
+    ledger_tip_hash: str = Field(..., min_length=64, max_length=64)
+    ledger_entries: list[CalibrationLedgerEntry] = Field(default_factory=list)
+    checkpoint: SignedLedgerCheckpoint
+    revocation_list: SignedRevocationList | None = None
+    payload_sha256: str = Field(..., min_length=64, max_length=64)
+    hmac_sha256: str = Field(..., min_length=64, max_length=64)
