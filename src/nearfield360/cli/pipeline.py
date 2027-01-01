@@ -69,10 +69,14 @@ from nearfield360.selfcal import (
     SignedCalibrationOverride,
     SignedRevocationList,
     SurroundSelfCalStage,
+    create_ledger_checkpoint,
     demo_parking_aisle_map,
+    load_ledger_checkpoint,
     load_revocation_list,
     load_signed_override,
+    save_ledger_checkpoint,
     save_signed_override,
+    verify_ledger_against_checkpoint,
 )
 from nearfield360.slots.classifier import SlotOccupancyClassifier
 from nearfield360.slots.corridor import ApproachCorridorEvaluator
@@ -845,7 +849,32 @@ def run_pipeline(
     loaded_crl: SignedRevocationList | None = None
     audit_ledger: CalibrationAuditLedger | None = None
     ledger_appended = 0
+    ledger_checkpoint_verified = False
+    ledger_checkpoint_saved = False
     resolved_keyring: OverrideKeyring | None = None
+    if selfcal_keyring:
+        try:
+            resolved_keyring = OverrideKeyring.from_cli_spec(
+                selfcal_keyring, active_key_id=selfcal_key_id
+            )
+        except ValueError as exc:
+            typer.secho(f"SelfCal keyring error: {exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=1) from None
+    if selfcal_ledger_checkpoint is not None:
+        if selfcal_ledger is None:
+            typer.secho(
+                "SelfCal ledger-checkpoint error: --selfcal-ledger is required",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(code=1)
+        if resolved_keyring is None and not selfcal_key:
+            typer.secho(
+                "SelfCal ledger-checkpoint error: provide --selfcal-key or --selfcal-keyring",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(code=1)
     if selfcal_ledger is not None:
         try:
             audit_ledger = (
@@ -857,16 +886,24 @@ def run_pipeline(
                 if selfcal_ledger.exists()
                 else CalibrationAuditLedger(max_entries=config.selfcal.ledger_max_entries)
             )
+            if selfcal_ledger_checkpoint is not None and selfcal_ledger_checkpoint.exists():
+                existing_cp = load_ledger_checkpoint(
+                    selfcal_ledger_checkpoint,
+                    secret_key=selfcal_key,
+                    keyring=resolved_keyring,
+                    require_verified=False,
+                )
+                cp_ok, cp_reason = verify_ledger_against_checkpoint(
+                    audit_ledger,
+                    existing_cp,
+                    secret_key=selfcal_key,
+                    keyring=resolved_keyring,
+                )
+                if not cp_ok:
+                    raise ValueError(f"ledger checkpoint check failed: {cp_reason}")
+                ledger_checkpoint_verified = True
         except (ArtifactError, OSError, ValueError) as exc:
             typer.secho(f"SelfCal ledger error: {exc}", fg=typer.colors.RED, err=True)
-            raise typer.Exit(code=1) from None
-    if selfcal_keyring:
-        try:
-            resolved_keyring = OverrideKeyring.from_cli_spec(
-                selfcal_keyring, active_key_id=selfcal_key_id
-            )
-        except ValueError as exc:
-            typer.secho(f"SelfCal keyring error: {exc}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=1) from None
     if selfcal_revocation_list is not None:
         if (
@@ -925,6 +962,14 @@ def run_pipeline(
                         detail=str(exc),
                     )
                     audit_ledger.save(selfcal_ledger, overwrite=True)
+                    if selfcal_ledger_checkpoint is not None:
+                        rej_cp = create_ledger_checkpoint(
+                            audit_ledger,
+                            secret_key=selfcal_key,
+                            keyring=resolved_keyring,
+                            key_id=selfcal_key_id,
+                        )
+                        save_ledger_checkpoint(selfcal_ledger_checkpoint, rej_cp, overwrite=True)
                 typer.secho(f"SelfCal override error: {exc}", fg=typer.colors.RED, err=True)
                 raise typer.Exit(code=1) from None
             if audit_ledger is not None:
@@ -1100,6 +1145,15 @@ def run_pipeline(
         if audit_ledger is not None and selfcal_ledger is not None:
             audit_ledger.save(selfcal_ledger, overwrite=True)
             ledger_tip = audit_ledger.tip_hash if audit_ledger.entries else None
+            if selfcal_ledger_checkpoint is not None:
+                updated_cp = create_ledger_checkpoint(
+                    audit_ledger,
+                    secret_key=selfcal_key,
+                    keyring=resolved_keyring,
+                    key_id=selfcal_key_id,
+                )
+                save_ledger_checkpoint(selfcal_ledger_checkpoint, updated_cp, overwrite=True)
+                ledger_checkpoint_saved = True
         timings["selfcal_ms"] = selfcal_ms
         selfcal_payload = selfcal_stage.summary(
             closed_loop_feedback=True,
@@ -1107,6 +1161,8 @@ def run_pipeline(
             revocation_checked=loaded_crl is not None,
             ledger_entries_appended=ledger_appended,
             ledger_tip_hash=ledger_tip,
+            ledger_checkpoint_verified=ledger_checkpoint_verified,
+            ledger_checkpoint_saved=ledger_checkpoint_saved,
         ).model_dump(mode="json")
 
     if fused is None:
