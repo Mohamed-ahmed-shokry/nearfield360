@@ -165,3 +165,37 @@ def test_forensic_bundle_keyring_rotation_and_unknown_key() -> None:
     ok_dropped, reason_dropped = verify_forensic_bundle(bundle, keyring=ring_dropped)
     assert ok_dropped is False
     assert reason_dropped is not None and "unknown forensic bundle key_id" in reason_dropped
+
+
+def test_forensic_bundle_detects_tampering_across_components(tmp_path: Path) -> None:
+    ledger = _sample_ledger()
+    checkpoint = create_ledger_checkpoint(ledger, secret_key=_BUNDLE_KEY)
+    crl = sign_revocation_list([], secret_key=_BUNDLE_KEY)
+    bundle = build_forensic_bundle(
+        ledger, checkpoint, revocation_list=crl, secret_key=_BUNDLE_KEY
+    )
+
+    tampered_meta = bundle.model_copy(update={"issuer": "EVIL-ISSUER"})
+    assert verify_forensic_bundle(tampered_meta, secret_key=_BUNDLE_KEY)[0] is False
+
+    tampered_entry = bundle.ledger_entries[0].model_copy(update={"detail": "tampered"})
+    tampered_ledger = bundle.model_copy(
+        update={"ledger_entries": [tampered_entry, *bundle.ledger_entries[1:]]}
+    )
+    assert verify_forensic_bundle(tampered_ledger, secret_key=_BUNDLE_KEY)[0] is False
+
+    tampered_cp = bundle.model_copy(
+        update={"checkpoint": checkpoint.model_copy(update={"entry_count": 99})}
+    )
+    assert verify_forensic_bundle(tampered_cp, secret_key=_BUNDLE_KEY)[0] is False
+
+    tampered_crl = bundle.model_copy(
+        update={"revocation_list": crl.model_copy(update={"issuer": "EVIL"})}
+    )
+    assert verify_forensic_bundle(tampered_crl, secret_key=_BUNDLE_KEY)[0] is False
+
+    # Re-signed bundle with mismatched CRL still fails cross-component verification
+    bad_path = tmp_path / "tampered_bundle.json"
+    save_forensic_bundle(bad_path, tampered_meta)
+    with pytest.raises(ValueError, match="invalid forensic bundle"):
+        load_forensic_bundle(bad_path, secret_key=_BUNDLE_KEY)
