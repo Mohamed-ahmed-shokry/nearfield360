@@ -4407,3 +4407,36 @@ Phase 58 closes the tail-truncation / full-ledger-replacement gap in Phase 57's 
 | Self-cal compliance audit | `uv run nearfield360 selfcal audit` | 21/21 checks COMPLIANT |
 | Release audit | `uv run nearfield360 release audit` | passed (41 CLI groups) |
 | Static analysis & formatting | `uv lock --check`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy` | all passed (589 files formatted, 307 source files strict-typed) |
+
+## Phase 59: Pipeline Automatic Ledger Checkpoint Anchoring (`--selfcal-ledger-checkpoint`)
+
+**Status:** Completed
+**Repository Branch:** `phase/pipeline-selfcal-ledger-checkpoint` (stacked on Phase 58 `a5e8fd8`)
+**Test Suite:** 327 focused config + selfcal + CLI + pipeline tests passed (0 failures)
+**Type Checking:** `mypy --strict` clean (307 source files)
+**Linting & Style:** `ruff check .` and `ruff format --check .` clean (589 files)
+**CLI Command Groups:** 41 registered groups (`pipeline run --selfcal-ledger-checkpoint`)
+
+---
+
+### 1. Milestone Objectives & Scope
+
+Phase 59 wires automatic anti-truncation checkpoint verification and advancement directly into `nearfield360 pipeline run`:
+
+1. **Pipeline Stage Telemetry (`nearfield360.selfcal.pipeline_stage`)**:
+   - Extended `PipelineSelfCalReport` and `SurroundSelfCalStage.summary` with `ledger_checkpoint_verified: bool = False` and `ledger_checkpoint_saved: bool = False`.
+2. **Pipeline CLI (`nearfield360.cli.pipeline`)**:
+   - Added `--selfcal-ledger-checkpoint` (`NEARFIELD360_SELFCAL_LEDGER_CHECKPOINT`), auto-enabling `--selfcal`.
+   - Fails closed when `--selfcal-ledger` or signing material (`--selfcal-key` / `--selfcal-keyring`) is missing, or when an existing checkpoint rejects the loaded ledger (invalid signature, unknown `key_id`, tail truncation, or prefix fork).
+   - Atomically advances the signed checkpoint anchor after every ledger save, including fail-closed override rejection events (`REVOKED_REJECTED`, `EXPIRED_REJECTED`, `TAMPER_REJECTED`).
+
+---
+
+### 2. Verification & Quality Gates
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Focused config, selfcal, CLI & pipeline suite | `uv run pytest -q tests/unit/test_config.py tests/unit/selfcal tests/unit/test_selfcal_cli.py tests/unit/test_pipeline_selfcal.py tests/unit/test_pipeline_cli.py` | 327 passed (0 failures) |
+| Self-cal compliance audit | `uv run nearfield360 selfcal audit` | 21/21 checks COMPLIANT |
+| Release audit | `uv run nearfield360 release audit` | passed (41 CLI groups) |
+| Static analysis & formatting | `uv lock --check`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy` | all passed (589 files formatted, 307 source files strict-typed) |
