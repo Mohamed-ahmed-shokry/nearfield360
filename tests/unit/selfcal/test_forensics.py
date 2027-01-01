@@ -199,3 +199,25 @@ def test_forensic_bundle_detects_tampering_across_components(tmp_path: Path) -> 
     save_forensic_bundle(bad_path, tampered_meta)
     with pytest.raises(ValueError, match="invalid forensic bundle"):
         load_forensic_bundle(bad_path, secret_key=_BUNDLE_KEY)
+
+
+def test_forensic_bundle_validation_errors() -> None:
+    ledger = _sample_ledger()
+    checkpoint = create_ledger_checkpoint(ledger, secret_key=_BUNDLE_KEY)
+    bad_crl = sign_revocation_list([], secret_key=_BUNDLE_KEY_V2)
+
+    with pytest.raises(ValueError, match="issuer must be a non-empty"):
+        build_forensic_bundle(ledger, checkpoint, issuer="   ", secret_key=_BUNDLE_KEY)
+    with pytest.raises(ValueError, match="secret_key must be non-empty"):
+        build_forensic_bundle(ledger, checkpoint, secret_key="")
+    with pytest.raises(ValueError, match="cannot build forensic bundle"):
+        build_forensic_bundle(ledger, checkpoint, secret_key=_BUNDLE_KEY_V2)
+    with pytest.raises(ValueError, match="invalid revocation list signature"):
+        build_forensic_bundle(
+            ledger, checkpoint, revocation_list=bad_crl, secret_key=_BUNDLE_KEY
+        )
+
+    bundle = build_forensic_bundle(ledger, checkpoint, secret_key=_BUNDLE_KEY)
+    ok_missing, reason_missing = verify_forensic_bundle(bundle, secret_key="")
+    assert ok_missing is False
+    assert reason_missing is not None and "missing signing secret" in reason_missing
