@@ -756,6 +756,18 @@ def selfcal_audit(
         and query_summary.matched_count == 1
         and query_summary.event_counts == {"EXPORTED": 1}
     )
+    audit_bundle = build_forensic_bundle(
+        audit_ledger,
+        audit_checkpoint,
+        revocation_list=audit_crl,
+        keyring=audit_ring,
+    )
+    bundle_ok = (
+        verify_forensic_bundle(audit_bundle, keyring=audit_ring)[0]
+        and not verify_forensic_bundle(
+            audit_bundle.model_copy(update={"issuer": "TAMPERED-BUNDLE"}), keyring=audit_ring
+        )[0]
+    )
     checks = [
         (
             "Drift thresholds strictly ordered",
@@ -820,6 +832,10 @@ def selfcal_audit(
         (
             "Forensic ledger query filters events and computes accurate summary counts",
             forensic_query_ok,
+        ),
+        (
+            "Signed forensic compliance bundle seals ledger, checkpoint, and CRL against tampering",
+            bundle_ok,
         ),
     ]
     compliant = all(passed for _, passed in checks)
