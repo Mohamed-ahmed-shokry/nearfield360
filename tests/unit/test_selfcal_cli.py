@@ -638,3 +638,59 @@ def test_cli_selfcal_ledger_checkpoint_and_crl_verify(tmp_path: Path) -> None:
     )
     assert cv_tampered.exit_code == 1
     assert "INVALID" in cv_tampered.stdout
+
+
+def test_cli_selfcal_ledger_query(tmp_path: Path) -> None:
+    from nearfield360.selfcal import CalibrationAuditLedger, LedgerEventType
+
+    ledger_file = tmp_path / "query_ledger.json"
+    ledger = CalibrationAuditLedger()
+    ledger.append(
+        vehicle_id="AVP-Q1",
+        event_type=LedgerEventType.PRELOADED,
+        key_id="k1",
+        cameras=["FV"],
+        timestamp_utc="2027-01-01T10:00:00Z",
+    )
+    ledger.append(
+        vehicle_id="AVP-Q2",
+        event_type=LedgerEventType.EXPORTED,
+        key_id="k2",
+        cameras=["FV", "RV"],
+        timestamp_utc="2027-01-01T12:00:00Z",
+    )
+    ledger.save(ledger_file)
+
+    q_json = runner.invoke(
+        app,
+        [
+            "selfcal",
+            "ledger-query",
+            "-i",
+            str(ledger_file),
+            "--vehicle-id",
+            "AVP-Q2",
+            "--event-type",
+            "EXPORTED",
+            "--camera",
+            "RV",
+            "--since-utc",
+            "2027-01-01T11:00:00Z",
+            "--json",
+        ],
+    )
+    assert q_json.exit_code == 0, q_json.stdout
+    q_data = json.loads(q_json.stdout)
+    assert q_data["summary"]["total_scanned"] == 2
+    assert q_data["summary"]["matched_count"] == 1
+    assert q_data["entries"][0]["vehicle_id"] == "AVP-Q2"
+
+    q_table = runner.invoke(app, ["selfcal", "ledger-query", "-i", str(ledger_file)])
+    assert q_table.exit_code == 0
+    assert "AVP-Q1" in q_table.stdout and "AVP-Q2" in q_table.stdout
+
+    q_bad = runner.invoke(
+        app,
+        ["selfcal", "ledger-query", "-i", str(ledger_file), "--since-utc", "not-a-time"],
+    )
+    assert q_bad.exit_code == 1
