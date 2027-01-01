@@ -692,3 +692,143 @@ def test_pipeline_run_selfcal_revocation_list_and_audit_ledger(tmp_path: Path) -
         ],
     )
     assert res_tampered.exit_code == 1
+
+
+def test_pipeline_run_selfcal_ledger_checkpoint_anchoring(tmp_path: Path) -> None:
+    from nearfield360.selfcal import (
+        CalibrationAuditLedger,
+        load_ledger_checkpoint,
+        verify_ledger_against_checkpoint,
+    )
+
+    dataset = tmp_path / "cp_dataset"
+    _write_four_camera_frame(dataset, "00001")
+    ledger_path = tmp_path / "ledger.json"
+    cp_path = tmp_path / "ledger.checkpoint.json"
+    ov_path = tmp_path / "ov.json"
+    k1_material = "pipeline-cp-key-v1"
+    k2_material = "pipeline-cp-key-v2"
+    keyring_spec = f"k1={k1_material},k2={k2_material}"
+
+    # Fail closed when --selfcal-ledger is omitted or signing material is missing
+    assert (
+        runner.invoke(
+            app,
+            [
+                "pipeline",
+                "run",
+                "--root",
+                str(dataset),
+                "--output",
+                str(tmp_path / "missing_ledger.json"),
+                "--selfcal-ledger-checkpoint",
+                str(cp_path),
+                "--selfcal-keyring",
+                keyring_spec,
+            ],
+        ).exit_code
+        == 1
+    )
+    assert (
+        runner.invoke(
+            app,
+            [
+                "pipeline",
+                "run",
+                "--root",
+                str(dataset),
+                "--output",
+                str(tmp_path / "missing_key.json"),
+                "--selfcal-ledger",
+                str(ledger_path),
+                "--selfcal-ledger-checkpoint",
+                str(cp_path),
+            ],
+        ).exit_code
+        == 1
+    )
+
+    # Run 1: creates ledger + signed checkpoint anchor
+    out1 = tmp_path / "out1.json"
+    res1 = runner.invoke(
+        app,
+        [
+            "pipeline",
+            "run",
+            "--root",
+            str(dataset),
+            "--output",
+            str(out1),
+            "--selfcal-save-override",
+            str(ov_path),
+            "--selfcal-keyring",
+            keyring_spec,
+            "--selfcal-ledger",
+            str(ledger_path),
+            "--selfcal-ledger-checkpoint",
+            str(cp_path),
+        ],
+    )
+    assert res1.exit_code == 0, res1.stdout
+    p1 = read_json(out1)
+    assert p1["selfcal"]["ledger_checkpoint_verified"] is False
+    assert p1["selfcal"]["ledger_checkpoint_saved"] is True
+    assert cp_path.exists()
+    cp1 = load_ledger_checkpoint(cp_path, secret_key=k2_material)
+    assert cp1.entry_count == 1
+    assert cp1.key_id == "k2"
+
+    # Run 2: verifies existing checkpoint, appends EXPORTED, and advances checkpoint
+    ov_path2 = tmp_path / "ov2.json"
+    out2 = tmp_path / "out2.json"
+    res2 = runner.invoke(
+        app,
+        [
+            "pipeline",
+            "run",
+            "--root",
+            str(dataset),
+            "--output",
+            str(out2),
+            "--selfcal-save-override",
+            str(ov_path2),
+            "--selfcal-keyring",
+            keyring_spec,
+            "--selfcal-ledger",
+            str(ledger_path),
+            "--selfcal-ledger-checkpoint",
+            str(cp_path),
+        ],
+    )
+    assert res2.exit_code == 0, res2.stdout
+    p2 = read_json(out2)
+    assert p2["selfcal"]["ledger_checkpoint_verified"] is True
+    assert p2["selfcal"]["ledger_checkpoint_saved"] is True
+    ledger2 = CalibrationAuditLedger.load(ledger_path)
+    cp2 = load_ledger_checkpoint(cp_path, secret_key=k2_material)
+    assert cp2.entry_count == 2
+    assert verify_ledger_against_checkpoint(ledger2, cp2, secret_key=k2_material) == (True, None)
+
+    # Truncate ledger between runs -> Run 3 fails closed and does not overwrite checkpoint
+    CalibrationAuditLedger(ledger2.entries[:1]).save(ledger_path, overwrite=True)
+    out3 = tmp_path / "out3.json"
+    res3 = runner.invoke(
+        app,
+        [
+            "pipeline",
+            "run",
+            "--root",
+            str(dataset),
+            "--output",
+            str(out3),
+            "--selfcal-ledger",
+            str(ledger_path),
+            "--selfcal-ledger-checkpoint",
+            str(cp_path),
+            "--selfcal-keyring",
+            keyring_spec,
+        ],
+    )
+    assert res3.exit_code == 1
+    assert not out3.exists()
+    assert load_ledger_checkpoint(cp_path, secret_key=k2_material).entry_count == 2
