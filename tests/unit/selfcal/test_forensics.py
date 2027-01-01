@@ -3,16 +3,30 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
+from nearfield360.selfcal.checkpoint import create_ledger_checkpoint
 from nearfield360.selfcal.forensics import (
     LedgerQueryFilter,
+    build_forensic_bundle,
     filter_ledger_entries,
+    load_forensic_bundle,
     parse_utc_timestamp,
+    save_forensic_bundle,
     summarize_ledger_entries,
+    verify_forensic_bundle,
 )
 from nearfield360.selfcal.ledger import CalibrationAuditLedger, LedgerEventType
+from nearfield360.selfcal.revocation import (
+    RevocationEntry,
+    RevocationTargetType,
+    sign_revocation_list,
+)
+
+_BUNDLE_KEY = "forensic-bundle-hmac-material-v1"
+_BUNDLE_KEY_V2 = "forensic-bundle-hmac-material-v2"
 
 
 def _sample_ledger() -> CalibrationAuditLedger:
@@ -71,9 +85,7 @@ def test_filter_ledger_entries_by_vehicle_event_key_and_camera() -> None:
     ] == [2]
     assert [e.seq for e in filter_ledger_entries(entries, LedgerQueryFilter(key_id="k2"))] == [1]
     assert [e.seq for e in filter_ledger_entries(entries, LedgerQueryFilter(camera="FV"))] == [0, 1]
-    assert (
-        filter_ledger_entries(entries, LedgerQueryFilter(vehicle_id="AVP-01", key_id="k9")) == []
-    )
+    assert filter_ledger_entries(entries, LedgerQueryFilter(vehicle_id="AVP-01", key_id="k9")) == []
 
 
 def test_filter_ledger_entries_time_window_and_summary() -> None:
@@ -105,3 +117,34 @@ def test_filter_ledger_entries_time_window_and_summary() -> None:
         )
     with pytest.raises(ValueError, match="total_scanned"):
         summarize_ledger_entries(matched, total_scanned=1)
+
+
+def test_forensic_bundle_roundtrip_single_key(tmp_path: Path) -> None:
+    ledger = _sample_ledger()
+    checkpoint = create_ledger_checkpoint(ledger, secret_key=_BUNDLE_KEY)
+    crl = sign_revocation_list(
+        [
+            RevocationEntry(
+                target_type=RevocationTargetType.KEY_ID,
+                target_value="k0",
+                reason="retired",
+                revoked_utc="2027-01-01T09:00:00Z",
+            )
+        ],
+        secret_key=_BUNDLE_KEY,
+    )
+    bundle = build_forensic_bundle(
+        ledger,
+        checkpoint,
+        revocation_list=crl,
+        secret_key=_BUNDLE_KEY,
+        exported_utc="2027-01-01T13:00:00Z",
+    )
+    assert bundle.ledger_entry_count == 3
+    assert bundle.ledger_tip_hash == ledger.tip_hash
+    assert verify_forensic_bundle(bundle, secret_key=_BUNDLE_KEY) == (True, None)
+
+    bundle_path = tmp_path / "bundle.json"
+    save_forensic_bundle(bundle_path, bundle)
+    loaded = load_forensic_bundle(bundle_path, secret_key=_BUNDLE_KEY)
+    assert loaded == bundle
