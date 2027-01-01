@@ -10,6 +10,7 @@ from nearfield360.selfcal.forensics import (
     LedgerQueryFilter,
     filter_ledger_entries,
     parse_utc_timestamp,
+    summarize_ledger_entries,
 )
 from nearfield360.selfcal.ledger import CalibrationAuditLedger, LedgerEventType
 
@@ -73,3 +74,34 @@ def test_filter_ledger_entries_by_vehicle_event_key_and_camera() -> None:
     assert (
         filter_ledger_entries(entries, LedgerQueryFilter(vehicle_id="AVP-01", key_id="k9")) == []
     )
+
+
+def test_filter_ledger_entries_time_window_and_summary() -> None:
+    entries = _sample_ledger().entries
+    window = LedgerQueryFilter(
+        since_utc="2027-01-01T12:30:00+02:00",  # 10:30Z
+        until_utc="2027-01-01T12:00:00Z",
+    )
+    matched = filter_ledger_entries(entries, window)
+    assert [e.seq for e in matched] == [1, 2]
+
+    summary = summarize_ledger_entries(matched, total_scanned=len(entries))
+    assert summary.total_scanned == 3
+    assert summary.matched_count == 2
+    assert summary.event_counts == {"EXPORTED": 1, "REVOKED_REJECTED": 1}
+    assert summary.vehicle_ids == ["AVP-01", "AVP-02"]
+    assert summary.cameras == ["FV", "MVL", "RV"]
+    assert summary.first_timestamp_utc == "2027-01-01T11:00:00Z"
+    assert summary.last_timestamp_utc == "2027-01-01T12:00:00Z"
+
+    empty_summary = summarize_ledger_entries([], total_scanned=3)
+    assert empty_summary.first_timestamp_utc is None
+    assert empty_summary.last_timestamp_utc is None
+
+    with pytest.raises(ValueError, match="since_utc must not be later than until_utc"):
+        LedgerQueryFilter(
+            since_utc="2027-01-01T13:00:00Z",
+            until_utc="2027-01-01T12:00:00Z",
+        )
+    with pytest.raises(ValueError, match="total_scanned"):
+        summarize_ledger_entries(matched, total_scanned=1)
