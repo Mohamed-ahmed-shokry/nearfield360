@@ -36,7 +36,10 @@ from nearfield360.selfcal.crossview import (
 from nearfield360.selfcal.estimator import ExtrinsicSelfCalibrator
 from nearfield360.selfcal.forensics import (
     LedgerQueryFilter,
+    build_forensic_bundle,
     filter_ledger_entries,
+    load_forensic_bundle,
+    save_forensic_bundle,
     summarize_ledger_entries,
 )
 from nearfield360.selfcal.icp import ImageLandmarkCalibrator
@@ -1514,3 +1517,115 @@ def ledger_query(
             ",".join(entry.cameras) or "-",
         )
     console.print(table)
+
+
+@selfcal_app.command("bundle-export")
+def bundle_export(
+    ledger_path: Annotated[
+        Path,
+        typer.Option(
+            "--ledger",
+            resolve_path=True,
+            help="Path to the hash-chained calibration audit ledger JSON file.",
+        ),
+    ],
+    checkpoint_path: Annotated[
+        Path,
+        typer.Option(
+            "--checkpoint",
+            resolve_path=True,
+            help="Path to the signed anti-truncation ledger checkpoint JSON file.",
+        ),
+    ],
+    output: Annotated[
+        Path,
+        typer.Option(
+            "--output",
+            "-o",
+            resolve_path=True,
+            help="Destination JSON path for the sealed forensic compliance bundle.",
+        ),
+    ],
+    crl_path: Annotated[
+        Path | None,
+        typer.Option(
+            "--crl",
+            resolve_path=True,
+            help="Optional signed revocation list (CRL) JSON file to include in the bundle.",
+        ),
+    ] = None,
+    secret_key: Annotated[
+        str | None,
+        typer.Option(
+            "--key",
+            envvar="NEARFIELD360_SELFCAL_KEY",
+            help="HMAC secret key for verifying inputs and sealing the bundle.",
+        ),
+    ] = None,
+    keyring_spec: Annotated[
+        str | None,
+        typer.Option(
+            "--keyring",
+            envvar="NEARFIELD360_SELFCAL_KEYRING",
+            help="Keyring spec 'active_id:id1=secret1,id2=secret2' for rotated signing keys.",
+        ),
+    ] = None,
+    key_id: Annotated[
+        str | None,
+        typer.Option("--key-id", help="Explicit key ID to record/select from keyring."),
+    ] = None,
+    issuer: Annotated[
+        str,
+        typer.Option("--issuer", help="Issuer identifier recorded in the compliance bundle."),
+    ] = "NEARFIELD360-DSSAD",
+    as_json: JsonOption = False,
+) -> None:
+    """Seal an audit ledger, checkpoint, and optional CRL into a signed compliance bundle."""
+    try:
+        keyring = OverrideKeyring.from_cli_spec(keyring_spec) if keyring_spec else None
+        if keyring is None and not secret_key:
+            raise ValueError(
+                "provide --key (NEARFIELD360_SELFCAL_KEY) or "
+                "--keyring (NEARFIELD360_SELFCAL_KEYRING)"
+            )
+        ledger = CalibrationAuditLedger.load(ledger_path, require_valid=True)
+        checkpoint = load_ledger_checkpoint(
+            checkpoint_path, secret_key=secret_key, keyring=keyring
+        )
+        crl = (
+            load_revocation_list(crl_path, secret_key=secret_key, keyring=keyring)
+            if crl_path is not None
+            else None
+        )
+        bundle = build_forensic_bundle(
+            ledger,
+            checkpoint,
+            revocation_list=crl,
+            issuer=issuer,
+            secret_key=secret_key,
+            keyring=keyring,
+            key_id=key_id,
+        )
+        save_forensic_bundle(output, bundle, overwrite=True)
+        verified = load_forensic_bundle(output, secret_key=secret_key, keyring=keyring)
+    except (ArtifactError, OSError, ValueError) as exc:
+        typer.secho(f"SelfCal bundle-export error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from None
+
+    payload: dict[str, Any] = {
+        "output_path": str(output),
+        "verified": True,
+        "entry_count": verified.ledger_entry_count,
+        "tip_hash": verified.ledger_tip_hash,
+        "has_crl": verified.revocation_list is not None,
+        "key_id": verified.key_id,
+        "payload_sha256": verified.payload_sha256,
+    }
+    if as_json:
+        console.print_json(data=payload)
+        return
+    console.print(
+        f"Sealed forensic bundle written to [bold]{output}[/bold] "
+        f"(entries={verified.ledger_entry_count}, crl={verified.revocation_list is not None}, "
+        f"[green]SEALED[/green])"
+    )
