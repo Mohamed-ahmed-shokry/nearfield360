@@ -7,6 +7,7 @@ import hmac
 import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -21,6 +22,7 @@ from nearfield360.selfcal.ledger import (
     LedgerEventType,
 )
 from nearfield360.selfcal.revocation import SignedRevocationList, verify_revocation_list
+from nearfield360.utils.artifacts import read_json, write_json
 
 if TYPE_CHECKING:
     from nearfield360.selfcal.persistence import OverrideKeyring
@@ -329,3 +331,31 @@ def verify_forensic_bundle(
             return False, "bundle revocation list signature invalid"
 
     return True, None
+
+
+def save_forensic_bundle(
+    path: Path,
+    bundle: SelfCalForensicBundle,
+    *,
+    overwrite: bool = False,
+) -> Path:
+    """Atomically write a signed forensic compliance bundle to ``path`` as JSON."""
+    write_json(path, bundle.model_dump(mode="json"), overwrite=overwrite)
+    return path
+
+
+def load_forensic_bundle(
+    path: Path,
+    *,
+    secret_key: str | None = None,
+    keyring: OverrideKeyring | None = None,
+    require_verified: bool = True,
+) -> SelfCalForensicBundle:
+    """Read a signed forensic bundle from disk and optionally verify all components."""
+    raw = read_json(path)
+    bundle = SelfCalForensicBundle.model_validate(raw)
+    if require_verified:
+        valid, reason = verify_forensic_bundle(bundle, secret_key=secret_key, keyring=keyring)
+        if not valid:
+            raise ValueError(f"invalid forensic bundle: {reason}")
+    return bundle
