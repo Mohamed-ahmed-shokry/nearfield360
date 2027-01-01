@@ -41,6 +41,7 @@ from nearfield360.selfcal.forensics import (
     load_forensic_bundle,
     save_forensic_bundle,
     summarize_ledger_entries,
+    verify_forensic_bundle,
 )
 from nearfield360.selfcal.icp import ImageLandmarkCalibrator
 from nearfield360.selfcal.ledger import (
@@ -1629,3 +1630,77 @@ def bundle_export(
         f"(entries={verified.ledger_entry_count}, crl={verified.revocation_list is not None}, "
         f"[green]SEALED[/green])"
     )
+
+
+@selfcal_app.command("bundle-verify")
+def bundle_verify(
+    input_path: Annotated[
+        Path,
+        typer.Option(
+            "--input",
+            "-i",
+            resolve_path=True,
+            help="Path to the sealed forensic compliance bundle JSON file.",
+        ),
+    ],
+    secret_key: Annotated[
+        str | None,
+        typer.Option(
+            "--key",
+            envvar="NEARFIELD360_SELFCAL_KEY",
+            help="HMAC secret key for verifying the compliance bundle.",
+        ),
+    ] = None,
+    keyring_spec: Annotated[
+        str | None,
+        typer.Option(
+            "--keyring",
+            envvar="NEARFIELD360_SELFCAL_KEYRING",
+            help="Keyring spec 'active_id:id1=secret1,id2=secret2' for rotated signing keys.",
+        ),
+    ] = None,
+    as_json: JsonOption = False,
+) -> None:
+    """Verify a sealed compliance bundle's HMAC, ledger chain, checkpoint, and optional CRL."""
+    try:
+        keyring = OverrideKeyring.from_cli_spec(keyring_spec) if keyring_spec else None
+        if keyring is None and not secret_key:
+            raise ValueError(
+                "provide --key (NEARFIELD360_SELFCAL_KEY) or "
+                "--keyring (NEARFIELD360_SELFCAL_KEYRING)"
+            )
+        bundle = load_forensic_bundle(
+            input_path,
+            secret_key=secret_key,
+            keyring=keyring,
+            require_verified=False,
+        )
+    except (ArtifactError, OSError, ValueError) as exc:
+        typer.secho(f"SelfCal bundle-verify error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=1) from None
+
+    valid, reason = verify_forensic_bundle(bundle, secret_key=secret_key, keyring=keyring)
+    payload: dict[str, Any] = {
+        "input_path": str(input_path),
+        "valid": valid,
+        "reason": reason,
+        "issuer": bundle.issuer,
+        "key_id": bundle.key_id,
+        "exported_utc": bundle.exported_utc,
+        "entry_count": bundle.ledger_entry_count,
+        "tip_hash": bundle.ledger_tip_hash,
+        "has_crl": bundle.revocation_list is not None,
+    }
+    if as_json:
+        console.print_json(data=payload)
+    else:
+        status_label = "[green]VALID[/green]" if valid else "[red]INVALID[/red]"
+        console.print(
+            f"Forensic Compliance Bundle ({input_path}): {status_label} "
+            f"(entries={bundle.ledger_entry_count}, crl={bundle.revocation_list is not None}, "
+            f"issuer={bundle.issuer})"
+        )
+        if not valid and reason:
+            console.print(f"  Failure: {reason}")
+    if not valid:
+        raise typer.Exit(code=1)
