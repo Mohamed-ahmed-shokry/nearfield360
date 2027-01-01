@@ -747,6 +747,15 @@ def selfcal_audit(
             keyring=audit_ring,
         )
     )
+    query_matched = filter_ledger_entries(
+        audit_ledger.entries, LedgerQueryFilter(event_types=(LedgerEventType.EXPORTED,))
+    )
+    query_summary = summarize_ledger_entries(query_matched, total_scanned=len(audit_ledger.entries))
+    forensic_query_ok = (
+        query_summary.total_scanned == 2
+        and query_summary.matched_count == 1
+        and query_summary.event_counts == {"EXPORTED": 1}
+    )
     checks = [
         (
             "Drift thresholds strictly ordered",
@@ -807,6 +816,10 @@ def selfcal_audit(
         (
             "CRL verification accepts valid revocation lists and rejects metadata tampering",
             crl_verify_ok,
+        ),
+        (
+            "Forensic ledger query filters events and computes accurate summary counts",
+            forensic_query_ok,
         ),
     ]
     compliant = all(passed for _, passed in checks)
