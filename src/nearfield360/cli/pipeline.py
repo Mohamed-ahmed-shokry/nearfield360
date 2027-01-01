@@ -771,6 +771,15 @@ def run_pipeline(
             help="Optional tamper-evident hash-chained calibration audit ledger JSON path.",
         ),
     ] = None,
+    selfcal_ledger_checkpoint: Annotated[
+        Path | None,
+        typer.Option(
+            "--selfcal-ledger-checkpoint",
+            envvar="NEARFIELD360_SELFCAL_LEDGER_CHECKPOINT",
+            resolve_path=True,
+            help="Optional signed anti-truncation checkpoint JSON path for --selfcal-ledger.",
+        ),
+    ] = None,
 ) -> None:
     """Run health, occupancy fusion, tracking, and risk over complete four-camera frames."""
     config = get_state(context).config
@@ -783,6 +792,7 @@ def run_pipeline(
         or selfcal_crossview
         or selfcal_revocation_list is not None
         or selfcal_ledger is not None
+        or selfcal_ledger_checkpoint is not None
     ):
         selfcal = True
 
