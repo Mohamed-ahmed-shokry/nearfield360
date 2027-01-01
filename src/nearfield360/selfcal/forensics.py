@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -9,9 +11,16 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from nearfield360.selfcal.checkpoint import SignedLedgerCheckpoint
-from nearfield360.selfcal.ledger import CalibrationLedgerEntry, LedgerEventType
-from nearfield360.selfcal.revocation import SignedRevocationList
+from nearfield360.selfcal.checkpoint import (
+    SignedLedgerCheckpoint,
+    verify_ledger_against_checkpoint,
+)
+from nearfield360.selfcal.ledger import (
+    CalibrationAuditLedger,
+    CalibrationLedgerEntry,
+    LedgerEventType,
+)
+from nearfield360.selfcal.revocation import SignedRevocationList, verify_revocation_list
 
 if TYPE_CHECKING:
     from nearfield360.selfcal.persistence import OverrideKeyring
@@ -195,3 +204,65 @@ def _resolve_signing_key(
         if not resolved_key_id:
             raise ValueError("key_id must be a non-empty string when provided")
     return resolved_key_id, resolved_secret
+
+
+def build_forensic_bundle(
+    ledger: CalibrationAuditLedger,
+    checkpoint: SignedLedgerCheckpoint,
+    *,
+    revocation_list: SignedRevocationList | None = None,
+    issuer: str = "NEARFIELD360-DSSAD",
+    secret_key: str | None = None,
+    keyring: OverrideKeyring | None = None,
+    key_id: str | None = None,
+    exported_utc: str | None = None,
+) -> SelfCalForensicBundle:
+    """Verify ledger, checkpoint, and optional CRL, then seal into a signed forensic bundle."""
+    cleaned_issuer = issuer.strip()
+    if not cleaned_issuer:
+        raise ValueError("issuer must be a non-empty string")
+    resolved_key_id, resolved_secret = _resolve_signing_key(
+        secret_key=secret_key, keyring=keyring, key_id=key_id
+    )
+
+    cp_ok, cp_reason = verify_ledger_against_checkpoint(
+        ledger, checkpoint, secret_key=secret_key, keyring=keyring
+    )
+    if not cp_ok:
+        raise ValueError(f"cannot build forensic bundle: {cp_reason}")
+
+    if revocation_list is not None:
+        if keyring is not None and keyring.key_for(revocation_list.key_id) is None:
+            raise ValueError(f"unknown revocation list key_id: {revocation_list.key_id}")
+        if not verify_revocation_list(revocation_list, secret_key=secret_key, keyring=keyring):
+            raise ValueError("cannot build forensic bundle: invalid revocation list signature")
+
+    timestamp = exported_utc or datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    parse_utc_timestamp(timestamp)
+    entry_list = list(ledger.entries)
+    payload_bytes = _canonical_bundle_bytes(
+        schema_version=FORENSIC_BUNDLE_SCHEMA_VERSION,
+        issuer=cleaned_issuer,
+        exported_utc=timestamp,
+        ledger_entry_count=len(entry_list),
+        ledger_tip_hash=ledger.tip_hash,
+        ledger_entries=entry_list,
+        checkpoint=checkpoint,
+        revocation_list=revocation_list,
+        key_id=resolved_key_id,
+    )
+    payload_sha256 = hashlib.sha256(payload_bytes).hexdigest()
+    signature = hmac.new(resolved_secret.encode("utf-8"), payload_bytes, hashlib.sha256).hexdigest()
+    return SelfCalForensicBundle(
+        schema_version=FORENSIC_BUNDLE_SCHEMA_VERSION,
+        issuer=cleaned_issuer,
+        exported_utc=timestamp,
+        key_id=resolved_key_id,
+        ledger_entry_count=len(entry_list),
+        ledger_tip_hash=ledger.tip_hash,
+        ledger_entries=entry_list,
+        checkpoint=checkpoint,
+        revocation_list=revocation_list,
+        payload_sha256=payload_sha256,
+        hmac_sha256=signature,
+    )
