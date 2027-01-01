@@ -3079,3 +3079,67 @@ Phase 59 wires automatic checkpoint verification and advancement directly into `
 6. [x] `docs(readme): document --selfcal-ledger-checkpoint pipeline usage`
 7. [x] `docs(progress): record Phase 59 implementation, Decision Log, and quality gates`
 8. [x] `docs(roadmap): mark Phase 59 micro-tasks and acceptance criteria completed`
+
+## Phase 60: Self-Calibration Forensic Ledger Query & Signed Compliance Bundle
+
+### 1. Objective & Scope
+
+Phases 57–59 established tamper-evident SHA-256 hash chaining (`CalibrationAuditLedger`), signed revocation lists (`SignedRevocationList`), signed anti-truncation checkpoints (`SignedLedgerCheckpoint`), and automatic pipeline anchoring (`--selfcal-ledger-checkpoint`). However, incident investigators and external UN R157 DSSAD / UN R155 auditors still lack:
+
+1. A structured **forensic query & summary** API/CLI (`ledger-query`) to filter audit ledger entries by vehicle ID, event type, key ID, camera, and UTC time window.
+2. A single portable, **HMAC-SHA256-sealed compliance bundle** (`SelfCalForensicBundle`) binding the full audit ledger, its signed checkpoint anchor, and an optional signed revocation list (CRL) so an external auditor or vSOC can verify the entire chain of custody offline in one step (`bundle-export` / `bundle-verify`).
+
+### 2. Acceptance Criteria
+
+| ID | Criterion | Verification Method |
+|---|---|---|
+| AC-1 | `filter_ledger_entries` & `summarize_ledger_entries` accurately filter by `vehicle_id`, `event_type`, `key_id`, `camera`, `since_utc`, and `until_utc` with strict timezone parsing | `uv run pytest tests/unit/selfcal/test_forensics.py` |
+| AC-2 | `build_forensic_bundle` / `verify_forensic_bundle` cross-verify ledger hash chain, checkpoint anchor, optional CRL signature, and bundle HMAC (single key & `OverrideKeyring`), rejecting any tampered component or unknown `key_id` | `uv run pytest tests/unit/selfcal/test_forensics.py` |
+| AC-3 | `nearfield360 selfcal ledger-query`, `bundle-export`, and `bundle-verify` execute cleanly in JSON and text modes and fail closed on invalid timestamps, missing keys, or tampered bundles | `uv run pytest tests/unit/test_selfcal_cli.py` |
+| AC-4 | `nearfield360 selfcal audit` passes 23/23 checks covering forensic query and signed compliance bundle verification | `uv run nearfield360 selfcal audit` |
+| AC-5 | All local CI-parity checks and remote CI workflow runs pass 100% | `uv lock --check`, `uv run pre-commit run --all-files --show-diff-on-failure`, `uv run pytest`, `uv build`, `uv run twine check dist/*`, remote CI green |
+
+### 3. Validation & CI Plan
+
+- Focused checks per commit: `uv run ruff check <file>`, `uv run mypy <file>`, and matching pytest file.
+- Full local CI parity: `uv lock --check`, `uv run pre-commit run --all-files --show-diff-on-failure`, `uv run nearfield360 selfcal audit`, `uv run nearfield360 release audit`, `uv run pytest -q tests/unit/test_config.py tests/unit/selfcal tests/unit/test_selfcal_cli.py tests/unit/test_pipeline_selfcal.py tests/unit/test_pipeline_cli.py`, `uv build`, `uv run twine check dist/*`.
+- Remote CI: push every 3–5 micro-commits, open Draft PR #48 stacked on PR #47, verify all 6 GitHub Actions jobs pass on `HEAD`.
+
+### 4. Exclusions
+
+- External HTTP upload / vSOC SIEM forwarding of forensic bundles (local portable JSON artifact provided).
+- Asymmetric Ed25519/X.509 certificate chains (consistent HMAC-SHA256 + `OverrideKeyring` scheme preserved).
+
+### 5. Micro-Task Breakdown
+
+1. [ ] `docs(roadmap): define Phase 60 forensic ledger query and signed bundle scope`
+2. [ ] `feat(selfcal): add parse_utc_timestamp helper with strict timezone handling`
+3. [ ] `feat(selfcal): add LedgerQueryFilter and LedgerQuerySummary models`
+4. [ ] `feat(selfcal): implement filter_ledger_entries with multi-criteria matching`
+5. [ ] `feat(selfcal): implement summarize_ledger_entries aggregation helper`
+6. [ ] `test(selfcal): test parse_utc_timestamp and invalid timestamp rejection`
+7. [ ] `test(selfcal): test filter_ledger_entries across vehicle, event, key, and camera`
+8. [ ] `test(selfcal): test filter_ledger_entries UTC time-window boundaries and summary`
+9. [ ] `feat(selfcal): add FORENSIC_BUNDLE_SCHEMA_VERSION and SelfCalForensicBundle model`
+10. [ ] `feat(selfcal): add _canonical_bundle_bytes helper binding component digests`
+11. [ ] `feat(selfcal): add _resolve_signing_key helper for secret and keyring modes`
+12. [ ] `feat(selfcal): implement build_forensic_bundle verifying ledger, checkpoint, and CRL`
+13. [ ] `feat(selfcal): implement verify_forensic_bundle with full cross-component validation`
+14. [ ] `feat(selfcal): implement save_forensic_bundle and load_forensic_bundle helpers`
+15. [ ] `test(selfcal): test build/verify/save/load forensic bundle with single key`
+16. [ ] `test(selfcal): test forensic bundle keyring rotation and unknown key rejection`
+17. [ ] `test(selfcal): test forensic bundle detects tampered ledger, checkpoint, CRL, and metadata`
+18. [ ] `test(selfcal): test forensic bundle validation errors and missing signing key`
+19. [ ] `feat(selfcal): export Phase 60 forensic query and bundle symbols from package init`
+20. [ ] `feat(cli): add nearfield360 selfcal ledger-query subcommand`
+21. [ ] `feat(cli): add nearfield360 selfcal bundle-export subcommand`
+22. [ ] `feat(cli): add nearfield360 selfcal bundle-verify subcommand`
+23. [ ] `feat(cli): add ledger-query check to selfcal audit (check 22)`
+24. [ ] `feat(cli): add signed forensic bundle check to selfcal audit (check 23)`
+25. [ ] `test(cli): update selfcal audit expected check count from 21 to 23`
+26. [ ] `test(cli): verify selfcal ledger-query JSON, table, and invalid filter handling`
+27. [ ] `test(cli): verify selfcal bundle-export and bundle-verify valid and tampered paths`
+28. [ ] `docs(readme): document ledger-query, bundle-export, and bundle-verify CLI usage`
+29. [ ] `docs(readme): update selfcal audit description from 21 to 23 checks`
+30. [ ] `docs(progress): record Phase 60 outcome, Decision Log, and local CI evidence`
+31. [ ] `docs(roadmap): mark Phase 60 micro-tasks and acceptance criteria completed`
