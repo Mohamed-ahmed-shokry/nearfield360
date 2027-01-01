@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from nearfield360.selfcal.ledger import LedgerEventType
+from nearfield360.selfcal.ledger import CalibrationLedgerEntry, LedgerEventType
 
 
 def parse_utc_timestamp(raw: str) -> datetime:
@@ -58,3 +59,31 @@ class LedgerQuerySummary(BaseModel):
     cameras: list[str] = Field(default_factory=list)
     first_timestamp_utc: str | None = None
     last_timestamp_utc: str | None = None
+
+
+def filter_ledger_entries(
+    entries: Sequence[CalibrationLedgerEntry],
+    query: LedgerQueryFilter,
+) -> list[CalibrationLedgerEntry]:
+    """Return all ledger entries matching every specified criterion in ``query``."""
+    since_dt = parse_utc_timestamp(query.since_utc) if query.since_utc is not None else None
+    until_dt = parse_utc_timestamp(query.until_utc) if query.until_utc is not None else None
+    allowed_events = set(query.event_types)
+    matched: list[CalibrationLedgerEntry] = []
+    for entry in entries:
+        if query.vehicle_id is not None and entry.vehicle_id != query.vehicle_id:
+            continue
+        if allowed_events and entry.event_type not in allowed_events:
+            continue
+        if query.key_id is not None and entry.key_id != query.key_id:
+            continue
+        if query.camera is not None and query.camera not in entry.cameras:
+            continue
+        if since_dt is not None or until_dt is not None:
+            entry_dt = parse_utc_timestamp(entry.timestamp_utc)
+            if since_dt is not None and entry_dt < since_dt:
+                continue
+            if until_dt is not None and entry_dt > until_dt:
+                continue
+        matched.append(entry)
+    return matched
