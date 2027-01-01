@@ -1725,8 +1725,8 @@ Run closed-loop online self-calibration inside the four-camera surround pipeline
 
 ```powershell
 $env:NEARFIELD360_SELFCAL_KEYRING = "k1=<old-hmac-key>,k2=<new-hmac-key>"
-uv run nearfield360 pipeline run --root D:\datasets\woodscape --samples 3 --selfcal --selfcal-crossview-rollback --selfcal-save-override outputs/selfcal_override.json --selfcal-ttl-hours 720 --selfcal-ledger outputs/selfcal_ledger.json --selfcal-png outputs/pipeline_selfcal_hud.png
-uv run nearfield360 pipeline run --root D:\datasets\woodscape --samples 1 --selfcal-override outputs/selfcal_override.json --selfcal-revocation-list outputs/selfcal_crl.json --selfcal-ledger outputs/selfcal_ledger.json
+uv run nearfield360 pipeline run --root D:\datasets\woodscape --samples 3 --selfcal --selfcal-crossview-rollback --selfcal-save-override outputs/selfcal_override.json --selfcal-ttl-hours 720 --selfcal-ledger outputs/selfcal_ledger.json --selfcal-ledger-checkpoint outputs/selfcal_ledger.checkpoint.json --selfcal-png outputs/pipeline_selfcal_hud.png
+uv run nearfield360 pipeline run --root D:\datasets\woodscape --samples 1 --selfcal-override outputs/selfcal_override.json --selfcal-revocation-list outputs/selfcal_crl.json --selfcal-ledger outputs/selfcal_ledger.json --selfcal-ledger-checkpoint outputs/selfcal_ledger.checkpoint.json
 ```
 
 Audit multi-camera cross-view ground-plane consistency across all four overlapping surround camera pairs (`FV-MVL`, `FV-MVR`, `RV-MVL`, `RV-MVR`) before and after drift compensation:

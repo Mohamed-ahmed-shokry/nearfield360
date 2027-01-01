@@ -132,6 +132,8 @@ class PipelineSelfCalReport(BaseModel):
     revocation_checked: bool = False
     ledger_entries_appended: int = Field(default=0, ge=0)
     ledger_tip_hash: str | None = None
+    ledger_checkpoint_verified: bool = False
+    ledger_checkpoint_saved: bool = False
     history_deg: dict[str, list[float]]
     compensation_records: list[CompensationRecord]
 
@@ -418,6 +420,8 @@ class SurroundSelfCalStage:
         revocation_checked: bool = False,
         ledger_entries_appended: int = 0,
         ledger_tip_hash: str | None = None,
+        ledger_checkpoint_verified: bool = False,
+        ledger_checkpoint_saved: bool = False,
     ) -> PipelineSelfCalReport:
         """Build a JSON-serializable summary of all monitored cameras and compensation events."""
         cameras = {cid.value: snap for cid, snap in self._latest_snapshots.items()}
@@ -460,6 +464,8 @@ class SurroundSelfCalStage:
             revocation_checked=revocation_checked,
             ledger_entries_appended=ledger_entries_appended,
             ledger_tip_hash=ledger_tip_hash,
+            ledger_checkpoint_verified=ledger_checkpoint_verified,
+            ledger_checkpoint_saved=ledger_checkpoint_saved,
             history_deg=history,
             compensation_records=records,
         )
