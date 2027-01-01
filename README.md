@@ -1750,7 +1750,7 @@ uv run nearfield360 selfcal bundle-export --ledger outputs/selfcal_ledger.json -
 uv run nearfield360 selfcal bundle-verify --input outputs/selfcal_bundle.json --keyring "k1=<old-hmac-key>,k2=<new-hmac-key>" --json
 ```
 
-Audit the subsystem (21 checks), including end-to-end accuracy checks on 20% outlier landmarks, pixel-space ICP, semantic-mask ICP, atomic compensation with rollback, multi-camera cross-view consistency, HMAC tamper rejection, `SurroundSelfCalStage` override warm-start & cross-view verification, keyring rotation & expiry enforcement, cross-view auto-rollback guard, signed revocation list (CRL) enforcement & verification, hash-chained audit ledger verification, and signed anti-truncation ledger checkpoints:
+Audit the subsystem (23 checks), including end-to-end accuracy checks on 20% outlier landmarks, pixel-space ICP, semantic-mask ICP, atomic compensation with rollback, multi-camera cross-view consistency, HMAC tamper rejection, `SurroundSelfCalStage` override warm-start & cross-view verification, keyring rotation & expiry enforcement, cross-view auto-rollback guard, signed revocation list (CRL) enforcement & verification, hash-chained audit ledger verification, signed anti-truncation ledger checkpoints, forensic ledger querying, and signed compliance bundle verification:
 
 ```powershell
 uv run nearfield360 selfcal audit
