@@ -19,6 +19,7 @@ from nearfield360.selfcal.forensics import (
     verify_forensic_bundle,
 )
 from nearfield360.selfcal.ledger import CalibrationAuditLedger, LedgerEventType
+from nearfield360.selfcal.persistence import OverrideKeyring
 from nearfield360.selfcal.revocation import (
     RevocationEntry,
     RevocationTargetType,
@@ -148,3 +149,19 @@ def test_forensic_bundle_roundtrip_single_key(tmp_path: Path) -> None:
     save_forensic_bundle(bundle_path, bundle)
     loaded = load_forensic_bundle(bundle_path, secret_key=_BUNDLE_KEY)
     assert loaded == bundle
+
+
+def test_forensic_bundle_keyring_rotation_and_unknown_key() -> None:
+    ring_v1 = OverrideKeyring(active_key_id="k1", keys={"k1": _BUNDLE_KEY})
+    ring_v2 = OverrideKeyring(active_key_id="k2", keys={"k1": _BUNDLE_KEY, "k2": _BUNDLE_KEY_V2})
+    ring_dropped = OverrideKeyring(active_key_id="k2", keys={"k2": _BUNDLE_KEY_V2})
+
+    ledger = _sample_ledger()
+    checkpoint = create_ledger_checkpoint(ledger, keyring=ring_v1)
+    bundle = build_forensic_bundle(ledger, checkpoint, keyring=ring_v1)
+    assert bundle.key_id == "k1"
+    assert verify_forensic_bundle(bundle, keyring=ring_v2) == (True, None)
+
+    ok_dropped, reason_dropped = verify_forensic_bundle(bundle, keyring=ring_dropped)
+    assert ok_dropped is False
+    assert reason_dropped is not None and "unknown forensic bundle key_id" in reason_dropped
