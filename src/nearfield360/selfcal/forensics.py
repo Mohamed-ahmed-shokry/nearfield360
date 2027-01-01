@@ -266,3 +266,66 @@ def build_forensic_bundle(
         payload_sha256=payload_sha256,
         hmac_sha256=signature,
     )
+
+
+def verify_forensic_bundle(
+    bundle: SelfCalForensicBundle,
+    *,
+    secret_key: str | None = None,
+    keyring: OverrideKeyring | None = None,
+) -> tuple[bool, str | None]:
+    """Verify bundle signature, ledger hash chain, checkpoint anchor, and optional CRL."""
+    if keyring is not None and keyring.key_for(bundle.key_id) is None:
+        return False, f"unknown forensic bundle key_id: {bundle.key_id}"
+    resolved_secret = (
+        keyring.key_for(bundle.key_id) if keyring is not None else (secret_key or None)
+    )
+    if not resolved_secret:
+        return False, "missing signing secret for forensic bundle verification"
+
+    payload_bytes = _canonical_bundle_bytes(
+        schema_version=bundle.schema_version,
+        issuer=bundle.issuer,
+        exported_utc=bundle.exported_utc,
+        ledger_entry_count=bundle.ledger_entry_count,
+        ledger_tip_hash=bundle.ledger_tip_hash,
+        ledger_entries=bundle.ledger_entries,
+        checkpoint=bundle.checkpoint,
+        revocation_list=bundle.revocation_list,
+        key_id=bundle.key_id,
+    )
+    expected_sha = hashlib.sha256(payload_bytes).hexdigest()
+    expected_hmac = hmac.new(
+        resolved_secret.encode("utf-8"), payload_bytes, hashlib.sha256
+    ).hexdigest()
+    if not (
+        hmac.compare_digest(bundle.payload_sha256, expected_sha)
+        and hmac.compare_digest(bundle.hmac_sha256, expected_hmac)
+    ):
+        return False, "invalid forensic bundle signature"
+
+    if bundle.ledger_entry_count != len(bundle.ledger_entries):
+        return False, "bundle ledger_entry_count does not match ledger_entries length"
+
+    ledger = CalibrationAuditLedger(
+        bundle.ledger_entries,
+        max_entries=max(1, len(bundle.ledger_entries)),
+    )
+    if not hmac.compare_digest(bundle.ledger_tip_hash, ledger.tip_hash):
+        return False, "bundle ledger_tip_hash does not match ledger entries"
+
+    cp_ok, cp_reason = verify_ledger_against_checkpoint(
+        ledger, bundle.checkpoint, secret_key=secret_key, keyring=keyring
+    )
+    if not cp_ok:
+        return False, f"bundle checkpoint check failed: {cp_reason}"
+
+    if bundle.revocation_list is not None:
+        if keyring is not None and keyring.key_for(bundle.revocation_list.key_id) is None:
+            return False, f"unknown revocation list key_id: {bundle.revocation_list.key_id}"
+        if not verify_revocation_list(
+            bundle.revocation_list, secret_key=secret_key, keyring=keyring
+        ):
+            return False, "bundle revocation list signature invalid"
+
+    return True, None
