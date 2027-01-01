@@ -5,12 +5,16 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from nearfield360.selfcal.checkpoint import SignedLedgerCheckpoint
 from nearfield360.selfcal.ledger import CalibrationLedgerEntry, LedgerEventType
 from nearfield360.selfcal.revocation import SignedRevocationList
+
+if TYPE_CHECKING:
+    from nearfield360.selfcal.persistence import OverrideKeyring
 
 FORENSIC_BUNDLE_SCHEMA_VERSION = "1.0"
 
@@ -166,3 +170,28 @@ def _canonical_bundle_bytes(
     if key_id is not None:
         payload["key_id"] = key_id
     return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _resolve_signing_key(
+    *,
+    secret_key: str | None,
+    keyring: OverrideKeyring | None,
+    key_id: str | None,
+) -> tuple[str | None, str]:
+    resolved_key_id = key_id
+    if keyring is not None:
+        if resolved_key_id is None:
+            resolved_key_id = keyring.active_key_id
+        resolved_secret = keyring.key_for(resolved_key_id)
+        if not resolved_secret:
+            raise ValueError(f"key_id '{resolved_key_id}' is not present in keyring")
+    else:
+        resolved_secret = secret_key or ""
+        if not resolved_secret:
+            raise ValueError("secret_key must be non-empty")
+
+    if resolved_key_id is not None:
+        resolved_key_id = resolved_key_id.strip()
+        if not resolved_key_id:
+            raise ValueError("key_id must be a non-empty string when provided")
+    return resolved_key_id, resolved_secret
