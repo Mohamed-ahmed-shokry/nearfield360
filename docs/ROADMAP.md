@@ -3112,34 +3112,34 @@ Phases 57–59 established tamper-evident SHA-256 hash chaining (`CalibrationAud
 
 ### 5. Micro-Task Breakdown
 
-1. [ ] `docs(roadmap): define Phase 60 forensic ledger query and signed bundle scope`
-2. [ ] `feat(selfcal): add parse_utc_timestamp helper with strict timezone handling`
-3. [ ] `feat(selfcal): add LedgerQueryFilter and LedgerQuerySummary models`
-4. [ ] `feat(selfcal): implement filter_ledger_entries with multi-criteria matching`
-5. [ ] `feat(selfcal): implement summarize_ledger_entries aggregation helper`
-6. [ ] `test(selfcal): test parse_utc_timestamp and invalid timestamp rejection`
-7. [ ] `test(selfcal): test filter_ledger_entries across vehicle, event, key, and camera`
-8. [ ] `test(selfcal): test filter_ledger_entries UTC time-window boundaries and summary`
-9. [ ] `feat(selfcal): add FORENSIC_BUNDLE_SCHEMA_VERSION and SelfCalForensicBundle model`
-10. [ ] `feat(selfcal): add _canonical_bundle_bytes helper binding component digests`
-11. [ ] `feat(selfcal): add _resolve_signing_key helper for secret and keyring modes`
-12. [ ] `feat(selfcal): implement build_forensic_bundle verifying ledger, checkpoint, and CRL`
-13. [ ] `feat(selfcal): implement verify_forensic_bundle with full cross-component validation`
-14. [ ] `feat(selfcal): implement save_forensic_bundle and load_forensic_bundle helpers`
-15. [ ] `test(selfcal): test build/verify/save/load forensic bundle with single key`
-16. [ ] `test(selfcal): test forensic bundle keyring rotation and unknown key rejection`
-17. [ ] `test(selfcal): test forensic bundle detects tampered ledger, checkpoint, CRL, and metadata`
-18. [ ] `test(selfcal): test forensic bundle validation errors and missing signing key`
-19. [ ] `feat(selfcal): export Phase 60 forensic query and bundle symbols from package init`
-20. [ ] `feat(cli): add nearfield360 selfcal ledger-query subcommand`
-21. [ ] `feat(cli): add nearfield360 selfcal bundle-export subcommand`
-22. [ ] `feat(cli): add nearfield360 selfcal bundle-verify subcommand`
-23. [ ] `feat(cli): add ledger-query check to selfcal audit (check 22)`
-24. [ ] `feat(cli): add signed forensic bundle check to selfcal audit (check 23)`
-25. [ ] `test(cli): update selfcal audit expected check count from 21 to 23`
-26. [ ] `test(cli): verify selfcal ledger-query JSON, table, and invalid filter handling`
-27. [ ] `test(cli): verify selfcal bundle-export and bundle-verify valid and tampered paths`
-28. [ ] `docs(readme): document ledger-query, bundle-export, and bundle-verify CLI usage`
-29. [ ] `docs(readme): update selfcal audit description from 21 to 23 checks`
-30. [ ] `docs(progress): record Phase 60 outcome, Decision Log, and local CI evidence`
-31. [ ] `docs(roadmap): mark Phase 60 micro-tasks and acceptance criteria completed`
+1. [x] `docs(roadmap): define Phase 60 forensic ledger query and signed bundle scope`
+2. [x] `feat(selfcal): add parse_utc_timestamp helper with strict timezone handling`
+3. [x] `feat(selfcal): add LedgerQueryFilter and LedgerQuerySummary models`
+4. [x] `feat(selfcal): implement filter_ledger_entries with multi-criteria matching`
+5. [x] `feat(selfcal): implement summarize_ledger_entries aggregation helper`
+6. [x] `test(selfcal): test parse_utc_timestamp and invalid timestamp rejection`
+7. [x] `test(selfcal): test filter_ledger_entries across vehicle, event, key, and camera`
+8. [x] `test(selfcal): test filter_ledger_entries UTC time-window boundaries and summary`
+9. [x] `feat(selfcal): add FORENSIC_BUNDLE_SCHEMA_VERSION and SelfCalForensicBundle model`
+10. [x] `feat(selfcal): add _canonical_bundle_bytes helper binding component digests`
+11. [x] `feat(selfcal): add _resolve_signing_key helper for secret and keyring modes`
+12. [x] `feat(selfcal): implement build_forensic_bundle verifying ledger, checkpoint, and CRL`
+13. [x] `feat(selfcal): implement verify_forensic_bundle with full cross-component validation`
+14. [x] `feat(selfcal): implement save_forensic_bundle and load_forensic_bundle helpers`
+15. [x] `test(selfcal): test build/verify/save/load forensic bundle with single key`
+16. [x] `test(selfcal): test forensic bundle keyring rotation and unknown key rejection`
+17. [x] `test(selfcal): test forensic bundle detects tampered ledger, checkpoint, CRL, and metadata`
+18. [x] `test(selfcal): test forensic bundle validation errors and missing signing key`
+19. [x] `feat(selfcal): export Phase 60 forensic query and bundle symbols from package init`
+20. [x] `feat(cli): add nearfield360 selfcal ledger-query subcommand`
+21. [x] `feat(cli): add nearfield360 selfcal bundle-export subcommand`
+22. [x] `feat(cli): add nearfield360 selfcal bundle-verify subcommand`
+23. [x] `feat(cli): add ledger-query check to selfcal audit (check 22)`
+24. [x] `feat(cli): add signed forensic bundle check to selfcal audit (check 23)`
+25. [x] `test(cli): update selfcal audit expected check count from 21 to 23`
+26. [x] `test(cli): verify selfcal ledger-query JSON, table, and invalid filter handling`
+27. [x] `test(cli): verify selfcal bundle-export and bundle-verify valid and tampered paths`
+28. [x] `docs(readme): document ledger-query, bundle-export, and bundle-verify CLI usage`
+29. [x] `docs(readme): update selfcal audit description from 21 to 23 checks`
+30. [x] `docs(progress): record Phase 60 outcome, Decision Log, and local CI evidence`
+31. [x] `docs(roadmap): mark Phase 60 micro-tasks and acceptance criteria completed`
