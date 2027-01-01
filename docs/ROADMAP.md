@@ -3039,3 +3039,43 @@ Phase 58 closes both gaps for UN R157 DSSAD / UN R155 chain-of-custody completen
 12. [x] `docs(readme): document Phase 58 ledger checkpoint and CRL verification CLI`
 13. [x] `docs(progress): record Phase 58 implementation, Decision Log, and quality gates`
 14. [x] `docs(roadmap): mark Phase 58 micro-tasks and acceptance criteria completed`
+
+## Phase 59: Pipeline Automatic Ledger Checkpoint Anchoring (`--selfcal-ledger-checkpoint`)
+
+### 1. Objective & Scope
+
+Phase 58 delivered `SignedLedgerCheckpoint` and the standalone `nearfield360 selfcal ledger-checkpoint` / `ledger-verify --checkpoint` CLI commands, but `nearfield360 pipeline run` still reads and appends `--selfcal-ledger` without verifying against or advancing a signed anti-truncation checkpoint. An attacker truncating the ledger between two pipeline runs would go undetected.
+
+Phase 59 wires automatic checkpoint verification and advancement directly into `nearfield360 pipeline run`:
+
+- **Pipeline Stage Telemetry (`nearfield360.selfcal.pipeline_stage`)**:
+  - Extend `PipelineSelfCalReport` and `SurroundSelfCalStage.summary` with `ledger_checkpoint_verified: bool = False` and `ledger_checkpoint_saved: bool = False`.
+- **Pipeline CLI (`nearfield360.cli.pipeline`)**:
+  - Add `--selfcal-ledger-checkpoint` (`NEARFIELD360_SELFCAL_LEDGER_CHECKPOINT`) option; auto-enables `--selfcal`.
+  - When `--selfcal-ledger-checkpoint` is set:
+    - Require signing/verification material (`--selfcal-key` or `--selfcal-keyring`); fail closed if missing.
+    - If the checkpoint file already exists, verify the loaded audit ledger against it **before** appending or modifying anything; fail closed on invalid signature, unknown `key_id`, tail truncation, or prefix fork.
+    - Whenever the ledger is saved (including fail-closed override rejection events and end-of-run saves), re-sign and atomically update the checkpoint anchor.
+- **Verification & Docs**:
+  - Add pipeline integration tests covering first-run checkpoint creation, subsequent-run verification & append, fail-closed truncation rejection, and missing-key rejection.
+  - Document `--selfcal-ledger-checkpoint` in `README.md`, record Phase 59 in `PROGRESS.md`, and mark roadmap complete.
+
+### 2. Acceptance Criteria
+
+| ID | Criterion | Verification Method |
+|---|---|---|
+| AC-1 | `PipelineSelfCalReport` exposes `ledger_checkpoint_verified` and `ledger_checkpoint_saved` defaulting to `False` | `uv run pytest tests/unit/selfcal/test_pipeline_stage.py` |
+| AC-2 | `nearfield360 pipeline run --selfcal-ledger ... --selfcal-ledger-checkpoint ...` creates a signed checkpoint on first run and verifies + advances it on subsequent runs | `uv run pytest tests/unit/test_pipeline_selfcal.py` |
+| AC-3 | `nearfield360 pipeline run` fails closed if the ledger is truncated or forked relative to an existing checkpoint, or if signing material is missing | `uv run pytest tests/unit/test_pipeline_selfcal.py` |
+| AC-4 | All local CI-parity checks (`ruff`, `mypy --strict`, focused tests, audits, `uv build`, `twine`) and remote CI pass | Full CI suite |
+
+### 3. Micro-Task Breakdown
+
+1. [ ] `docs(roadmap): define Phase 59 pipeline automatic ledger checkpoint anchoring`
+2. [ ] `feat(selfcal): add checkpoint telemetry fields to PipelineSelfCalReport and summary`
+3. [ ] `feat(pipeline): add --selfcal-ledger-checkpoint CLI option`
+4. [ ] `feat(pipeline): verify and advance signed ledger checkpoint in pipeline run`
+5. [ ] `test(pipeline): verify pipeline checkpoint anchoring, append, and truncation fail-closed`
+6. [ ] `docs(readme): document --selfcal-ledger-checkpoint pipeline usage`
+7. [ ] `docs(progress): record Phase 59 implementation, Decision Log, and quality gates`
+8. [ ] `docs(roadmap): mark Phase 59 micro-tasks and acceptance criteria completed`
