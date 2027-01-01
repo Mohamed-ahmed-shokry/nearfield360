@@ -171,9 +171,7 @@ def test_forensic_bundle_detects_tampering_across_components(tmp_path: Path) -> 
     ledger = _sample_ledger()
     checkpoint = create_ledger_checkpoint(ledger, secret_key=_BUNDLE_KEY)
     crl = sign_revocation_list([], secret_key=_BUNDLE_KEY)
-    bundle = build_forensic_bundle(
-        ledger, checkpoint, revocation_list=crl, secret_key=_BUNDLE_KEY
-    )
+    bundle = build_forensic_bundle(ledger, checkpoint, revocation_list=crl, secret_key=_BUNDLE_KEY)
 
     tampered_meta = bundle.model_copy(update={"issuer": "EVIL-ISSUER"})
     assert verify_forensic_bundle(tampered_meta, secret_key=_BUNDLE_KEY)[0] is False
@@ -213,9 +211,7 @@ def test_forensic_bundle_validation_errors() -> None:
     with pytest.raises(ValueError, match="cannot build forensic bundle"):
         build_forensic_bundle(ledger, checkpoint, secret_key=_BUNDLE_KEY_V2)
     with pytest.raises(ValueError, match="invalid revocation list signature"):
-        build_forensic_bundle(
-            ledger, checkpoint, revocation_list=bad_crl, secret_key=_BUNDLE_KEY
-        )
+        build_forensic_bundle(ledger, checkpoint, revocation_list=bad_crl, secret_key=_BUNDLE_KEY)
 
     bundle = build_forensic_bundle(ledger, checkpoint, secret_key=_BUNDLE_KEY)
     ok_missing, reason_missing = verify_forensic_bundle(bundle, secret_key="")

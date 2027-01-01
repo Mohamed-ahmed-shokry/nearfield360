@@ -1619,9 +1619,7 @@ def bundle_export(
                 "--keyring (NEARFIELD360_SELFCAL_KEYRING)"
             )
         ledger = CalibrationAuditLedger.load(ledger_path, require_valid=True)
-        checkpoint = load_ledger_checkpoint(
-            checkpoint_path, secret_key=secret_key, keyring=keyring
-        )
+        checkpoint = load_ledger_checkpoint(checkpoint_path, secret_key=secret_key, keyring=keyring)
         crl = (
             load_revocation_list(crl_path, secret_key=secret_key, keyring=keyring)
             if crl_path is not None
